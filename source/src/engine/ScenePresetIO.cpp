@@ -91,6 +91,12 @@ const std::vector<PresetField>& Fields() {
                                     [](Scene& s, const std::string& v) { s.boundary.halfHeightPx = ParseFloat(v, s.boundary.halfHeightPx); } },
         { "boundary.periodicX",  [](const Scene& s) { return FormatBool(s.boundary.periodicX); },
                                   [](Scene& s, const std::string& v) { s.boundary.periodicX = ParseBool(v, s.boundary.periodicX); } },
+        { "boundary.backgroundColor.r", [](const Scene& s) { return FormatFloat(s.boundary.backgroundColor.r); },
+                                         [](Scene& s, const std::string& v) { s.boundary.backgroundColor.r = ParseFloat(v, s.boundary.backgroundColor.r); } },
+        { "boundary.backgroundColor.g", [](const Scene& s) { return FormatFloat(s.boundary.backgroundColor.g); },
+                                         [](Scene& s, const std::string& v) { s.boundary.backgroundColor.g = ParseFloat(v, s.boundary.backgroundColor.g); } },
+        { "boundary.backgroundColor.b", [](const Scene& s) { return FormatFloat(s.boundary.backgroundColor.b); },
+                                         [](Scene& s, const std::string& v) { s.boundary.backgroundColor.b = ParseFloat(v, s.boundary.backgroundColor.b); } },
 
         { "physics.force.x",       [](const Scene& s) { return FormatFloat(s.physics.force.x); },
                                     [](Scene& s, const std::string& v) { s.physics.force.x = ParseFloat(v, s.physics.force.x); } },

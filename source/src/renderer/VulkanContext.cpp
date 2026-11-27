@@ -359,7 +359,7 @@ void VulkanContext::RecordScenePass(VkImageView drawView, VkImageView resolveVie
         .loadOp = VK_ATTACHMENT_LOAD_OP_CLEAR,
         // Only the resolved output is read again, so the MSAA attachment is DONT_CARE.
         .storeOp = msaa ? VK_ATTACHMENT_STORE_OP_DONT_CARE : VK_ATTACHMENT_STORE_OP_STORE,
-        .clearValue = { .color = { .float32 = { Theme::Canvas.x, Theme::Canvas.y, Theme::Canvas.z, 1.0f } } }, // Theme::Canvas
+        .clearValue = { .color = { .float32 = { clearColor_.r, clearColor_.g, clearColor_.b, 1.0f } } }, // see SetClearColor
     };
     VkRenderingInfo ri{
         .sType = VK_STRUCTURE_TYPE_RENDERING_INFO,

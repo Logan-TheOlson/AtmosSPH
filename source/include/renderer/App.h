@@ -24,6 +24,7 @@ public:
     float HalfHeight() const;
     // See VulkanContext::SetSimArea / SceneZoom.
     void  SetSimArea(float w, float h)   { vk.SetSimArea(w, h); }
+    void  SetClearColor(Color c)         { vk.SetClearColor(c); }
     float SceneZoom()           const { return vk.SceneZoom(); }
     // See VulkanContext::SetSceneViewport / SceneCenterPx (framebuffer pixels).
     void  SetSceneViewport(float x, float y, float w, float h) { vk.SetSceneViewport(x, y, w, h); }

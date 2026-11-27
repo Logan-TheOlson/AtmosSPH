@@ -205,25 +205,22 @@ static void DrawAndSubmitFrame(float dt, bool offscreen) {
 
     const bool coloring = colorMode != ColorMode::Off && !objects.empty();
     float colorLo = 0.f, colorHi = 0.f;
-    if (coloring) colorLo = colorHi = FieldValue(objects[0], colorMode);
-    for (auto& obj : objects) {
-        if (coloring) {
-            const float v = FieldValue(obj, colorMode);
-            colorLo = std::min(colorLo, v);
-            colorHi = std::max(colorHi, v);
-        }
+    static std::vector<float> fieldValues; // reused across frames; ResolveRampRange may reorder it
+    if (coloring) {
+        fieldValues.resize(objects.size());
+        for (size_t i = 0; i < objects.size(); i++) fieldValues[i] = FieldValue(objects[i], colorMode);
+        ResolveRampRange(colorRamps[static_cast<int>(colorMode)], fieldValues, colorLo, colorHi);
     }
 
     // Display-only x shift (see Integrate's cameraOffsetX); never touches obj.pos.
     const bool  followCam = ActiveScene.boundary.periodicX && cameraFollow;
     const float hw        = ScreenHalfWidth();
     if (coloring) {
-        // Auto-scaled to the current frame's range, since field magnitudes vary wildly across scenes and over a run.
+        // Range per the ramp's mode (auto/percentile/fixed), then curve, then stop lookup.
         const ColorRamp& ramp = colorRamps[static_cast<int>(colorMode)];
-        const float range = colorHi - colorLo;
         for (auto& obj : objects) {
-            float t = range > 0.f ? (FieldValue(obj, colorMode) - colorLo) / range : 0.f;
-            Color c = LerpColor(ramp.low, ramp.high, t);
+            const float t = NormalizeRampValue(ramp, FieldValue(obj, colorMode), colorLo, colorHi);
+            Color c = SampleRamp(ramp, t);
             if (followCam) {
                 float dispX = WrapX(obj.pos.x - cameraOffsetX, hw);
                 obj.Draw(app, &c, &dispX);
@@ -341,6 +338,9 @@ int RunEngine() {
         auto  now = Clock::now();
         float dt  = std::min(std::chrono::duration<float>(now - last).count(), 1.0f / 30.0f);
         last      = now;
+
+        // The menu previews its editable scene; a run (live or batch) shows the scene it started with.
+        app.SetClearColor((appState == AppState::Menu ? menuConfig.scene : ActiveScene).boundary.backgroundColor);
 
         if (appState == AppState::Running) {
             if (spacePressed)   TogglePause();

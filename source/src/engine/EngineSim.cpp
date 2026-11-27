@@ -146,12 +146,86 @@ const char* ColorModeNames[] = { "Off (scene color)", "Speed", "Pressure", "Dens
 
 ColorMode colorMode = ColorMode::Off;
 // Indexed by ColorMode; entry 0 (Off) is unused.
+static ColorRamp TwoStopRamp(Color low, Color high) {
+    ColorRamp r;
+    r.stops[0] = { 0.f, low };
+    r.stops[1] = { 1.f, high };
+    r.stopCount = 2;
+    return r;
+}
 ColorRamp colorRamps[] = {
     {},
-    { {0.15f, 0.25f, 0.95f, 1.f}, {0.95f, 0.15f, 0.10f, 1.f} }, // Speed:    blue   -> red
-    { {0.05f, 0.55f, 0.15f, 1.f}, {1.00f, 0.90f, 0.10f, 1.f} }, // Pressure: green  -> yellow
-    { {0.55f, 0.05f, 0.65f, 1.f}, {1.00f, 0.55f, 0.05f, 1.f} }, // Density:  purple -> orange
+    TwoStopRamp({0.15f, 0.25f, 0.95f, 1.f}, {0.95f, 0.15f, 0.10f, 1.f}), // Speed:    blue   -> red
+    TwoStopRamp({0.05f, 0.55f, 0.15f, 1.f}, {1.00f, 0.90f, 0.10f, 1.f}), // Pressure: green  -> yellow
+    TwoStopRamp({0.55f, 0.05f, 0.65f, 1.f}, {1.00f, 0.55f, 0.05f, 1.f}), // Density:  purple -> orange
 };
+
+void SortRampStops(ColorRamp& ramp) {
+    std::stable_sort(ramp.stops, ramp.stops + ramp.stopCount,
+                     [](const ColorStop& a, const ColorStop& b) { return a.pos < b.pos; });
+}
+
+Color SampleRamp(const ColorRamp& ramp, float t) {
+    const ColorStop* s = ramp.stops;
+    const int n = ramp.stopCount;
+    if (n <= 0) return { 1.f, 1.f, 1.f, 1.f };
+    if (t <= s[0].pos) return s[0].color;
+    if (t >= s[n - 1].pos) return s[n - 1].color;
+    for (int i = 1; i < n; i++) {
+        if (t > s[i].pos) continue;
+        if (ramp.banded) return s[i - 1].color; // each stop's color holds until the next stop
+        const float span = s[i].pos - s[i - 1].pos;
+        return LerpColor(s[i - 1].color, s[i].color, span > 0.f ? (t - s[i - 1].pos) / span : 1.f);
+    }
+    return s[n - 1].color;
+}
+
+// Value at percentile p (0..100) of `values`, via nth_element (reorders `values`).
+static float Percentile(std::vector<float>& values, float p) {
+    const size_t n = values.size();
+    const size_t k = static_cast<size_t>(std::clamp(p, 0.f, 100.f) / 100.f * static_cast<float>(n - 1) + 0.5f);
+    std::nth_element(values.begin(), values.begin() + static_cast<std::ptrdiff_t>(k), values.end());
+    return values[k];
+}
+
+void ResolveRampRange(ColorRamp& ramp, std::vector<float>& values, float& lo, float& hi) {
+    lo = hi = 0.f;
+    if (!values.empty()) {
+        const auto [mn, mx] = std::minmax_element(values.begin(), values.end());
+        ramp.lastMin = *mn;
+        ramp.lastMax = *mx;
+    }
+    switch (ramp.rangeMode) {
+        case ColorRangeMode::Auto:
+            lo = ramp.lastMin; hi = ramp.lastMax;
+            break;
+        case ColorRangeMode::Percentile:
+            if (!values.empty()) {
+                const float pl = std::min(ramp.clipLow, ramp.clipHigh);
+                const float ph = std::max(ramp.clipLow, ramp.clipHigh);
+                lo = Percentile(values, pl);
+                hi = Percentile(values, ph);
+            }
+            break;
+        case ColorRangeMode::Fixed:
+            lo = ramp.fixedMin; hi = ramp.fixedMax;
+            break;
+    }
+    ramp.lastLo = lo;
+    ramp.lastHi = hi;
+}
+
+float NormalizeRampValue(const ColorRamp& ramp, float v, float lo, float hi) {
+    const float range = hi - lo;
+    if (range == 0.f) return 0.f;
+    float t = std::clamp((v - lo) / range, 0.f, 1.f); // range < 0 (min > max) inverts the ramp
+    switch (ramp.curve) {
+        case ColorCurve::Linear: break;
+        case ColorCurve::Gamma:  t = std::pow(t, std::max(ramp.gamma, 0.01f)); break;
+        case ColorCurve::Log:    t = std::log1p(t * 99.f) / std::log(100.f); break; // 2 decades across the range
+    }
+    return t;
+}
 
 float FieldValue(const Object& o, ColorMode mode) {
     switch (mode) {

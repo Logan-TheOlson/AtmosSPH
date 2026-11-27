@@ -32,6 +32,8 @@ public:
     // recordings are captured at, independent of the window. The live view shows it scaled to fit
     // the view area (SceneZoom()). Set from the scene's boundary resolution.
     void  SetSimArea(float w, float h) { simW_ = w; simH_ = h; }
+    // Clear color of the scene pass (live view and recordings); defaults to Theme::Canvas.
+    void  SetClearColor(Color c) { clearColor_ = c; }
 
     // Restricts the live scene pass to this framebuffer-pixel rect (the free area between the docked
     // panels), with the world origin at its center. w/h = 0 means the full window. Recordings are
@@ -166,6 +168,7 @@ private:
     std::vector<RectData>   rects;
 
     SceneViewport   sceneViewport_{};
+    Color           clearColor_{ 0.114f, 0.133f, 0.173f, 1.f }; // Theme::Canvas
     float           simW_{ 0.f }, simH_{ 0.f };
 
     // The rect the live scene pass draws into, or null for the whole swapchain.
