@@ -1,5 +1,4 @@
-// Right-panel and floating editors (events, color areas, obstacles, groups) and the sim-view overlay.
-#include <imgui_internal.h>
+// The right glass panel (groups, obstacles, color areas, events) and the sim-view overlay.
 #include <SDL3/SDL.h>
 #include <atomic>
 #include <condition_variable>
@@ -42,10 +41,12 @@
 
 #include "engine/EngineInternal.h"
 
+// ---- Right panel: shared state and row helpers ------------------------------------------------
+
 // Persistent-color patches (see SceneColorRegion), edited like events: panel + drag gizmo.
 SceneColorRegion placeRegionTemplate;
 int              selectedRegion = -1;
-// True on frames where the "Persistent Color" window is the visible tab of the right dock node.
+// True on frames where the right panel shows that tab (the matching gizmo layer is then editable).
 bool             colorsTabActive = false;
 
 // Solid obstacles (see SceneObstacle): same editing model as the color areas.
@@ -58,35 +59,71 @@ SceneGroup       placeGroupTemplate;
 int              selectedGroup = -1;
 bool             groupsTabActive = false;
 
-// Shared by SceneColorRegion, SceneObstacle and SceneGroup (groups draw their own optional-color row).
-template <typename Shape>
-void DrawColorRegionFields(Shape& r, float contentWidth, bool withColor = true) {
-    static const char* ShapeNames[] = { "Circle", "Rect" };
-    int shape = static_cast<int>(r.shape);
-    FormRow(contentWidth, "Shape");
-    if (ImGui::Combo("##Shape", &shape, ShapeNames, 2)) r.shape = static_cast<EventShape>(shape);
-    FormRow(contentWidth, "Center X (px)");
-    ImGui::InputFloat("##cx", &r.cx);
-    FormRow(contentWidth, "Center Y (px)");
-    ImGui::InputFloat("##cy", &r.cy);
-    if (r.shape == EventShape::Circle) {
-        FormRow(contentWidth, "Radius (px)");
-        ImGui::InputFloat("##radius", &r.radius);
-        r.radius = std::max(r.radius, 0.f);
-    } else {
-        FormRow(contentWidth, "Half-width (px)");
-        ImGui::InputFloat("##hw", &r.halfW);
-        FormRow(contentWidth, "Half-height (px)");
-        ImGui::InputFloat("##hh", &r.halfH);
-        r.halfW = std::max(r.halfW, 0.f);
-        r.halfH = std::max(r.halfH, 0.f);
-    }
-    if (!withColor) return;
-    const float swatchSize = ImGui::GetFrameHeight();
+enum class RightTab { Groups, Obstacles, Colors, Events };
+static RightTab rightTab = RightTab::Groups;
+
+// A selectable list row with a colored dot at its left edge.
+static bool ListRow(const char* text, bool selected, const ImVec4& dot) {
+    const ImVec2 rowPos = ImGui::GetCursorScreenPos();
+    char label[128];
+    std::snprintf(label, sizeof(label), "      %s", text);
+    const bool clicked = ImGui::Selectable(label, selected);
+    ImGui::GetWindowDrawList()->AddCircleFilled(
+        ImVec2(rowPos.x + ImGui::GetFontSize() * 0.7f, rowPos.y + ImGui::GetFrameHeight() * 0.5f - 2.f),
+        ImGui::GetFontSize() * 0.28f, Theme::U32(dot));
+    return clicked;
+}
+
+static ImVec4 DotColor(const Color& c) { return ImVec4(c.r, c.g, c.b, 1.f); }
+
+// "Color" label on the left, swatch on the right edge of the current content width.
+static void ColorRow(const char* label, const char* id, Color& c) {
+    const float w = ImGui::GetContentRegionAvail().x;
     ImGui::AlignTextToFramePadding();
-    ImGui::TextUnformatted("Color");
-    ImGui::SameLine(contentWidth - swatchSize);
-    ImGui::ColorEdit4("##color", &r.color.r, ImGuiColorEditFlags_NoInputs);
+    ImGui::TextUnformatted(label);
+    ImGui::SameLine(ImGui::GetCursorPosX() + w - ImGui::GetFrameHeight() * 1.3f);
+    ImGui::ColorEdit4(id, &c.r, ImGuiColorEditFlags_NoInputs);
+}
+
+// Duplicate / Delete buttons under an inspector. Returns 1 = duplicate, 2 = delete.
+static int DuplicateDeleteRow() {
+    const float bw = (ImGui::GetContentRegionAvail().x - ImGui::GetStyle().ItemSpacing.x) / 2.f;
+    if (Widgets::OutlineButton("Duplicate", ImVec2(bw, 0.f))) return 1;
+    ImGui::SameLine();
+    if (Widgets::DangerButton("Delete", ImVec2(bw, 0.f))) return 2;
+    return 0;
+}
+
+// Shared by SceneColorRegion, SceneObstacle and SceneGroup (groups draw their own optional-color row).
+// Shape and color are always visible; position and size sit in a dropdown.
+template <typename Shape>
+void DrawColorRegionFields(Shape& r, float, bool withColor = true) {
+    static const char* ShapeNames[] = { "Circle", "Rect" };
+    float w = ImGui::GetContentRegionAvail().x;
+    int shape = static_cast<int>(r.shape);
+    FormRow(w, "Shape");
+    if (ImGui::Combo("##Shape", &shape, ShapeNames, 2)) r.shape = static_cast<EventShape>(shape);
+    if (withColor) ColorRow("Color", "##color", r.color);
+    if (Widgets::Dropdown("Position & size")) {
+        w = ImGui::GetContentRegionAvail().x;
+        FormRow(w, "Center X (px)");
+        ImGui::InputFloat("##cx", &r.cx);
+        FormRow(w, "Center Y (px)");
+        ImGui::InputFloat("##cy", &r.cy);
+        if (r.shape == EventShape::Circle) {
+            FormRow(w, "Radius (px)");
+            ImGui::InputFloat("##radius", &r.radius);
+            r.radius = std::max(r.radius, 0.f);
+        } else {
+            FormRow(w, "Half-width (px)");
+            ImGui::InputFloat("##hw", &r.halfW);
+            FormRow(w, "Half-height (px)");
+            ImGui::InputFloat("##hh", &r.halfH);
+            r.halfW = std::max(r.halfW, 0.f);
+            r.halfH = std::max(r.halfH, 0.f);
+        }
+        Widgets::EndDropdown();
+    }
 }
 
 bool       showEventAreas     = true;  // draw event gizmos over the live view (never recorded)
@@ -96,61 +133,72 @@ const char* EventShapeNames[] = { "Circle", "Rect" };
 const char* EventModeNames[]  = { "Continuous (acceleration)", "Once (velocity kick)", "Vector field" };
 const char* FieldKindNames[]  = { "Curl (swirl)", "Attract (to center)", "Repel (from center)" };
 
-void DrawEventFields(SceneEvent& e, float contentWidth) {
-    int shape = static_cast<int>(e.shape), mode = static_cast<int>(e.mode);
-    FormRow(contentWidth, "Shape");
-    if (ImGui::Combo("##Shape", &shape, EventShapeNames, 2)) e.shape = static_cast<EventShape>(shape);
-    FormRow(contentWidth, "Mode");
+void DrawEventFields(SceneEvent& e, float) {
+    float w = ImGui::GetContentRegionAvail().x;
+    int mode = static_cast<int>(e.mode);
+    FormRow(w, "Mode");
     if (ImGui::Combo("##Mode", &mode, EventModeNames, 3)) e.mode = static_cast<EventMode>(mode);
-
-    FormRow(contentWidth, "Center X (px)");
-    ImGui::InputFloat("##Center X (px)", &e.cx);
-    FormRow(contentWidth, "Center Y (px)");
-    ImGui::InputFloat("##Center Y (px)", &e.cy);
-    if (e.shape == EventShape::Circle) {
-        FormRow(contentWidth, "Radius (px)");
-        ImGui::InputFloat("##Radius (px)", &e.radius);
-        e.radius = std::max(e.radius, 0.f);
-    } else {
-        FormRow(contentWidth, "Half-width (px)");
-        ImGui::InputFloat("##Half-width (px)", &e.halfW);
-        FormRow(contentWidth, "Half-height (px)");
-        ImGui::InputFloat("##Half-height (px)", &e.halfH);
-        e.halfW = std::max(e.halfW, 0.f);
-        e.halfH = std::max(e.halfH, 0.f);
-    }
 
     const bool once = e.mode == EventMode::Once;
     if (e.mode == EventMode::Field) {
         int kind = static_cast<int>(e.fieldKind);
-        FormRow(contentWidth, "Field");
+        FormRow(w, "Field");
         if (ImGui::Combo("##Field kind", &kind, FieldKindNames, 3)) e.fieldKind = static_cast<FieldKind>(kind);
-        FormRow(contentWidth, e.fieldKind == FieldKind::Curl ? "Strength (px/s^2, - = clockwise)" : "Strength (px/s^2)");
+        FormRow(w, e.fieldKind == FieldKind::Curl ? "Strength (px/s^2, - = clockwise)" : "Strength (px/s^2)");
         ImGui::InputFloat("##Field strength", &e.strength);
-        ImGui::Checkbox("Fade to zero at the edge", &e.fade);
+        Widgets::Switch("Fade to zero at the edge", &e.fade);
     } else {
-        FormRow(contentWidth, once ? "Velocity kick X (px/s)" : "Accel X (px/s^2)");
+        FormRow(w, once ? "Velocity kick X (px/s)" : "Accel X (px/s^2)");
         ImGui::InputFloat("##Event X", &e.accel.x);
-        FormRow(contentWidth, once ? "Velocity kick Y (px/s)" : "Accel Y (px/s^2)");
+        FormRow(w, once ? "Velocity kick Y (px/s)" : "Accel Y (px/s^2)");
         ImGui::InputFloat("##Event Y", &e.accel.y);
     }
-    FormRow(contentWidth, "Start time (s)");
-    ImGui::InputFloat("##Start time (s)", &e.startTime);
-    e.startTime = std::max(e.startTime, 0.f);
-    if (!once) {
-        FormRow(contentWidth, "Duration (s, 0 = unlimited)");
-        ImGui::InputFloat("##Duration (s, 0 = unlimited)", &e.duration);
-        e.duration = std::max(e.duration, 0.f);
+
+    if (Widgets::Dropdown("Position & size")) {
+        w = ImGui::GetContentRegionAvail().x;
+        int shape = static_cast<int>(e.shape);
+        FormRow(w, "Shape");
+        if (ImGui::Combo("##Shape", &shape, EventShapeNames, 2)) e.shape = static_cast<EventShape>(shape);
+        FormRow(w, "Center X (px)");
+        ImGui::InputFloat("##Center X (px)", &e.cx);
+        FormRow(w, "Center Y (px)");
+        ImGui::InputFloat("##Center Y (px)", &e.cy);
+        if (e.shape == EventShape::Circle) {
+            FormRow(w, "Radius (px)");
+            ImGui::InputFloat("##Radius (px)", &e.radius);
+            e.radius = std::max(e.radius, 0.f);
+        } else {
+            FormRow(w, "Half-width (px)");
+            ImGui::InputFloat("##Half-width (px)", &e.halfW);
+            FormRow(w, "Half-height (px)");
+            ImGui::InputFloat("##Half-height (px)", &e.halfH);
+            e.halfW = std::max(e.halfW, 0.f);
+            e.halfH = std::max(e.halfH, 0.f);
+        }
+        Widgets::EndDropdown();
+    }
+    if (Widgets::Dropdown("Timing")) {
+        w = ImGui::GetContentRegionAvail().x;
+        FormRow(w, "Start time (s)");
+        ImGui::InputFloat("##Start time (s)", &e.startTime);
+        e.startTime = std::max(e.startTime, 0.f);
+        if (!once) {
+            FormRow(w, "Duration (s, 0 = unlimited)");
+            ImGui::InputFloat("##Duration (s, 0 = unlimited)", &e.duration);
+            e.duration = std::max(e.duration, 0.f);
+        }
+        Widgets::EndDropdown();
     }
 }
 
 // Index into UiEvents() of the event the right panel inspects and the gizmo highlights.
 int selectedEvent = -1;
 
-// ---- Events panel (right) -------------------------------------------------------------------
+// ---- Events tab ---------------------------------------------------------------------------------
 
 // Shape/mode/push/duration used for areas created by dragging in the sim view or "+ New event".
-void DrawEventDefaults(float w) {
+void DrawEventDefaults(float) {
+    const float w = ImGui::GetContentRegionAvail().x;
     int shape = static_cast<int>(placeEventTemplate.shape), mode = static_cast<int>(placeEventTemplate.mode);
     FormRow(w, "Shape");
     if (ImGui::Combo("##defShape", &shape, EventShapeNames, 2)) placeEventTemplate.shape = static_cast<EventShape>(shape);
@@ -163,7 +211,7 @@ void DrawEventDefaults(float w) {
         if (ImGui::Combo("##defFieldKind", &kind, FieldKindNames, 3)) placeEventTemplate.fieldKind = static_cast<FieldKind>(kind);
         FormRow(w, "Strength (px/s^2)");
         ImGui::InputFloat("##defStrength", &placeEventTemplate.strength);
-        ImGui::Checkbox("Fade to zero at the edge##def", &placeEventTemplate.fade);
+        Widgets::Switch("Fade to zero at the edge##def", &placeEventTemplate.fade);
     } else {
         FormRow(w, once ? "Kick X (px/s)" : "Accel X (px/s^2)");
         ImGui::InputFloat("##defX", &placeEventTemplate.accel.x);
@@ -215,16 +263,9 @@ void DrawColorPatternSection(SceneColorPattern& p, float w) {
         p.kind = static_cast<ColorPatternKind>(kind);
     if (p.kind == ColorPatternKind::None) return;
 
-    const float swatchSize = ImGui::GetFrameHeight();
     if (p.kind != ColorPatternKind::Image) {
-        ImGui::AlignTextToFramePadding();
-        ImGui::TextUnformatted("Color A");
-        ImGui::SameLine(w - swatchSize);
-        ImGui::ColorEdit4("##patternA", &p.colorA.r, ImGuiColorEditFlags_NoInputs);
-        ImGui::AlignTextToFramePadding();
-        ImGui::TextUnformatted("Color B");
-        ImGui::SameLine(w - swatchSize);
-        ImGui::ColorEdit4("##patternB", &p.colorB.r, ImGuiColorEditFlags_NoInputs);
+        ColorRow("Color A", "##patternA", p.colorA);
+        ColorRow("Color B", "##patternB", p.colorB);
     }
     if (p.kind != ColorPatternKind::Gradient && p.kind != ColorPatternKind::Image) {
         FormRow(w, "Cell size (px)");
@@ -235,7 +276,7 @@ void DrawColorPatternSection(SceneColorPattern& p, float w) {
         std::snprintf(buf, sizeof(buf), "%s", p.imagePath.c_str());
         FormRow(w, "Image file");
         if (ImGui::InputText("##patternImage", buf, sizeof(buf))) p.imagePath = buf;
-        if (ImGui::Button("Browse...")) {
+        if (Widgets::OutlineButton("Browse...")) {
             static const SDL_DialogFileFilter filters[] = { { "Images (PNG, BMP)", "png;bmp" } };
             SDL_ShowOpenFileDialog(OnImagePicked, nullptr, nullptr, filters, 1, nullptr, false);
         }
@@ -243,23 +284,91 @@ void DrawColorPatternSection(SceneColorPattern& p, float w) {
     }
 }
 
-// Setup-only counterpart of the events list: persistent-color areas (see SceneColorRegion).
-void DrawColorRegionsPanel() {
-    {
-        const float pw = ImGui::GetContentRegionAvail().x;
-        // The base color is set in the Scene tab and per group; this panel only paints over it.
-        Widgets::Caption("PATTERN");
-        DrawColorPatternSection(menuConfig.scene.colorPattern, pw);
-        ImGui::Spacing();
-        Widgets::Caption("AREAS");
+void DrawEventsContent() {
+    const bool locked = appState == AppState::Rendering;
+    const bool live   = appState != AppState::Menu;
+    ImGui::BeginDisabled(locked);
+
+    auto& events = UiEvents();
+    if (selectedEvent >= static_cast<int>(events.size())) selectedEvent = -1;
+    const float w = ImGui::GetContentRegionAvail().x;
+
+    Widgets::SectionTitle("Events",
+        "Drag in the view to draw an area. Drag an area to move it, its handles to resize it (each "
+        "side/corner; hold Alt to resize from the center) or aim the push. Del removes the selected event.");
+
+    if (Widgets::PrimaryButton("+ New event at center", ImVec2(w, 0.f))) {
+        SceneEvent e = placeEventTemplate;
+        e.cx = 0.f; e.cy = 0.f;
+        if (live) e.startTime = static_cast<float>(simTime);
+        events.push_back(e);
+        if (live) eventFired.resize(events.size(), 0);
+        selectedEvent = static_cast<int>(events.size()) - 1;
     }
+
+    if (Widgets::Dropdown("New event defaults")) { DrawEventDefaults(w); Widgets::EndDropdown(); }
+
+    Widgets::Caption("EVENTS");
+    if (events.empty()) ImGui::TextDisabled("None yet.");
+    for (int i = 0; i < static_cast<int>(events.size()); i++) {
+        const SceneEvent& e = events[i];
+        ImGui::PushID(i);
+        char text[96];
+        std::snprintf(text, sizeof(text), "%d   %s | %s", i + 1,
+                      e.shape == EventShape::Circle ? "Circle" : "Rect",
+                      e.mode == EventMode::Once ? "one-shot kick" : e.mode == EventMode::Field ? "vector field" : "continuous push");
+        const ImVec4 col = e.mode == EventMode::Once ? Theme::Amber : e.mode == EventMode::Field ? Theme::Teal : Theme::Violet;
+        if (ListRow(text, i == selectedEvent, col)) selectedEvent = i;
+        ImGui::PopID();
+    }
+
+    if (selectedEvent >= 0) {
+        SceneEvent& e = events[selectedEvent];
+        char title[32];
+        std::snprintf(title, sizeof(title), "EVENT %d", selectedEvent + 1);
+        Widgets::Caption(title);
+        BeginCard("##eventInspector");
+        DrawEventFields(e, 0.f);
+        ImGui::Spacing();
+        const float bw = (ImGui::GetContentRegionAvail().x - ImGui::GetStyle().ItemSpacing.x * 2.f) / 3.f;
+        ImGui::BeginDisabled(!live);
+        if (Widgets::GradientButton("Fire now", ImVec2(bw, 0.f), Widgets::Tint::Violet)) {
+            e.startTime = static_cast<float>(simTime);
+            if (selectedEvent < static_cast<int>(eventFired.size())) eventFired[selectedEvent] = 0;
+        }
+        ImGui::EndDisabled();
+        ImGui::SameLine();
+        if (Widgets::OutlineButton("Duplicate", ImVec2(bw, 0.f))) {
+            SceneEvent copy = e;
+            copy.cx += 30.f; copy.cy -= 30.f;
+            events.push_back(copy);
+            if (live) eventFired.resize(events.size(), 0);
+            selectedEvent = static_cast<int>(events.size()) - 1;
+        } else {
+            ImGui::SameLine();
+            if (Widgets::DangerButton("Delete", ImVec2(bw, 0.f))) RemoveEventAt(events, selectedEvent);
+        }
+        EndCard();
+    }
+    ImGui::EndDisabled();
+}
+
+// ---- Colors tab (setup only) -------------------------------------------------------------------
+
+// Persistent-color areas (see SceneColorRegion) plus the scene-wide color pattern.
+void DrawColorRegionsPanel() {
     auto& regions = menuConfig.scene.colorRegions;
     if (selectedRegion >= static_cast<int>(regions.size())) selectedRegion = -1;
     const float w = ImGui::GetContentRegionAvail().x;
 
-    ImGui::TextDisabled("Drag in the view to draw an area. Drag an area to move it, its handles to\n"
-                         "resize it (hold Alt to resize from the center). Del removes the selected\n"
-                         "area. Particles spawned inside keep its color for the whole run.");
+    Widgets::SectionTitle("Persistent color",
+        "Drag in the view to draw an area. Drag an area to move it, its handles to resize it (hold "
+        "Alt to resize from the center). Del removes the selected area. Particles spawned inside keep "
+        "its color for the whole run. The base color is set in the Scene tab and per group; the "
+        "pattern and areas only paint over it.");
+
+    // The base color is set in the Scene tab and per group; this panel only paints over it.
+    DrawColorPatternSection(menuConfig.scene.colorPattern, w);
     ImGui::Spacing();
 
     if (Widgets::PrimaryButton("+ New area at center", ImVec2(w, 0.f))) {
@@ -269,42 +378,40 @@ void DrawColorRegionsPanel() {
         selectedRegion = static_cast<int>(regions.size()) - 1;
     }
 
-    ImGui::Checkbox("Blend colors", &menuConfig.scene.blendColorRegions);
-    if (ImGui::IsItemHovered()) ImGui::SetTooltip("Gradient between areas' colors (and between pattern cells) instead of hard edges");
-    if (menuConfig.scene.blendColorRegions) {
+    if (Widgets::Dropdown("Blending")) {
         Scene& bs = menuConfig.scene;
-        FormRow(w, "Blend strength");
-        ImGui::SliderFloat("##blendStrength", &bs.blendStrength, 0.f, 1.f, "%.2f");
-        if (ImGui::IsItemHovered()) ImGui::SetTooltip("0 = flat colors with hard edges, 1 = full gradient");
-        FormRow(w, "Blend radius (px)");
-        ImGui::SliderFloat("##blendRadius", &bs.blendRadius, 0.f, 1000.f, bs.blendRadius <= 0.f ? "Auto" : "%.0f");
-        if (ImGui::IsItemHovered()) ImGui::SetTooltip("How far the gradient reaches. 0 = automatic");
+        Widgets::Switch("Blend colors", &bs.blendColorRegions);
+        if (ImGui::IsItemHovered()) ImGui::SetTooltip("Gradient between areas' colors (and between pattern cells) instead of hard edges");
+        if (bs.blendColorRegions) {
+            const float bw = ImGui::GetContentRegionAvail().x;
+            FormRow(bw, "Blend strength");
+            Widgets::Slider("##blendStrength", &bs.blendStrength, 0.f, 1.f, "%.2f");
+            if (ImGui::IsItemHovered()) ImGui::SetTooltip("0 = flat colors with hard edges, 1 = full gradient");
+            FormRow(bw, "Blend radius (px)");
+            Widgets::Slider("##blendRadius", &bs.blendRadius, 0.f, 1000.f, bs.blendRadius <= 0.f ? "Auto" : "%.0f");
+            if (ImGui::IsItemHovered()) ImGui::SetTooltip("How far the gradient reaches. 0 = automatic");
+        }
+        Widgets::EndDropdown();
     }
 
-    if (ImGui::CollapsingHeader("New area defaults")) {
+    if (Widgets::Dropdown("New area defaults")) {
         static const char* ShapeNames[] = { "Circle", "Rect" };
+        const float dw = ImGui::GetContentRegionAvail().x;
         int shape = static_cast<int>(placeRegionTemplate.shape);
-        FormRow(w, "Shape");
+        FormRow(dw, "Shape");
         if (ImGui::Combo("##defRegionShape", &shape, ShapeNames, 2)) placeRegionTemplate.shape = static_cast<EventShape>(shape);
-        const float swatchSize = ImGui::GetFrameHeight();
-        ImGui::AlignTextToFramePadding();
-        ImGui::TextUnformatted("Color");
-        ImGui::SameLine(w - swatchSize);
-        ImGui::ColorEdit4("##defRegionColor", &placeRegionTemplate.color.r, ImGuiColorEditFlags_NoInputs);
+        ColorRow("Color", "##defRegionColor", placeRegionTemplate.color);
+        Widgets::EndDropdown();
     }
 
-    Widgets::Caption("PERSISTENT COLOR");
+    Widgets::Caption("AREAS");
     if (regions.empty()) ImGui::TextDisabled("None yet.");
     for (int i = 0; i < static_cast<int>(regions.size()); i++) {
         const SceneColorRegion& r = regions[i];
         ImGui::PushID(i);
-        char label[96];
-        std::snprintf(label, sizeof(label), "      %d   %s", i + 1, r.shape == EventShape::Circle ? "Circle" : "Rect");
-        const ImVec2 rowPos = ImGui::GetCursorScreenPos();
-        if (ImGui::Selectable(label, i == selectedRegion)) selectedRegion = i;
-        ImGui::GetWindowDrawList()->AddCircleFilled(
-            ImVec2(rowPos.x + ImGui::GetFontSize() * 0.7f, rowPos.y + ImGui::GetFrameHeight() * 0.5f - 2.f),
-            ImGui::GetFontSize() * 0.28f, ImGui::ColorConvertFloat4ToU32(ImVec4(r.color.r, r.color.g, r.color.b, 1.f)));
+        char text[64];
+        std::snprintf(text, sizeof(text), "%d   %s", i + 1, r.shape == EventShape::Circle ? "Circle" : "Rect");
+        if (ListRow(text, i == selectedRegion, DotColor(r.color))) selectedRegion = i;
         ImGui::PopID();
     }
 
@@ -314,51 +421,33 @@ void DrawColorRegionsPanel() {
         std::snprintf(title, sizeof(title), "AREA %d", selectedRegion + 1);
         Widgets::Caption(title);
         BeginCard("##regionInspector");
-        DrawColorRegionFields(r, ImGui::GetContentRegionAvail().x);
+        DrawColorRegionFields(r, 0.f);
         ImGui::Spacing();
-        const float bw = (ImGui::GetContentRegionAvail().x - ImGui::GetStyle().ItemSpacing.x) / 2.f;
-        if (ImGui::Button("Duplicate", ImVec2(bw, 0.f))) {
+        const int act = DuplicateDeleteRow();
+        if (act == 1) {
             SceneColorRegion copy = r;
             copy.cx += 30.f; copy.cy -= 30.f;
             regions.push_back(copy);
             selectedRegion = static_cast<int>(regions.size()) - 1;
-        } else {
-            ImGui::SameLine();
-            if (Widgets::DangerButton("Delete", ImVec2(bw, 0.f))) {
-                regions.erase(regions.begin() + selectedRegion);
-                selectedRegion = -1;
-            }
+        } else if (act == 2) {
+            regions.erase(regions.begin() + selectedRegion);
+            selectedRegion = -1;
         }
         EndCard();
     }
 }
 
-// Own window, docked as a tab beside "Events" (first appearance only; afterwards the user's layout wins).
-void DrawColorsWindow() {
-    colorsTabActive = false;
-    if (appState != AppState::Menu) return;
-    if (const ImGuiWindow* rw = ImGui::FindWindowByName(Workspace::RightPanelId); rw && rw->DockId)
-        ImGui::SetNextWindowDockID(rw->DockId, ImGuiCond_FirstUseEver);
-    if (ImGui::Begin("Persistent Color###ColorsPanel")) {
-        colorsTabActive = true;
-        ImGui::PushTextWrapPos(0.f);
-        DrawColorRegionsPanel();
-        ImGui::PopTextWrapPos();
-    }
-    ImGui::End();
-}
+// ---- Obstacles tab (setup only) ----------------------------------------------------------------
 
-// Setup-only list of solid obstacles (see SceneObstacle).
 void DrawObstaclesPanel() {
     auto& obstacles = menuConfig.scene.obstacles;
     if (selectedObstacle >= static_cast<int>(obstacles.size())) selectedObstacle = -1;
     const float w = ImGui::GetContentRegionAvail().x;
 
-    ImGui::TextDisabled("Drag in the view to draw an obstacle. Drag it to move, its handles to resize\n"
-                         "(hold Alt to resize from the center). Del removes the selected one. No\n"
-                         "particles spawn inside, and the fluid can't enter it during the run. Keep\n"
-                         "obstacles off the seam of a periodic-X scene.");
-    ImGui::Spacing();
+    Widgets::SectionTitle("Obstacles",
+        "Drag in the view to draw an obstacle. Drag it to move, its handles to resize (hold Alt to "
+        "resize from the center). Del removes the selected one. No particles spawn inside, and the "
+        "fluid can't enter it during the run. Keep obstacles off the seam of a periodic-X scene.");
 
     if (Widgets::PrimaryButton("+ New obstacle at center", ImVec2(w, 0.f))) {
         SceneObstacle o = placeObstacleTemplate;
@@ -367,16 +456,14 @@ void DrawObstaclesPanel() {
         selectedObstacle = static_cast<int>(obstacles.size()) - 1;
     }
 
-    if (ImGui::CollapsingHeader("New obstacle defaults")) {
+    if (Widgets::Dropdown("New obstacle defaults")) {
         static const char* ShapeNames[] = { "Circle", "Rect" };
+        const float dw = ImGui::GetContentRegionAvail().x;
         int shape = static_cast<int>(placeObstacleTemplate.shape);
-        FormRow(w, "Shape");
+        FormRow(dw, "Shape");
         if (ImGui::Combo("##defObstacleShape", &shape, ShapeNames, 2)) placeObstacleTemplate.shape = static_cast<EventShape>(shape);
-        const float swatchSize = ImGui::GetFrameHeight();
-        ImGui::AlignTextToFramePadding();
-        ImGui::TextUnformatted("Color");
-        ImGui::SameLine(w - swatchSize);
-        ImGui::ColorEdit4("##defObstacleColor", &placeObstacleTemplate.color.r, ImGuiColorEditFlags_NoInputs);
+        ColorRow("Color", "##defObstacleColor", placeObstacleTemplate.color);
+        Widgets::EndDropdown();
     }
 
     Widgets::Caption("OBSTACLES");
@@ -384,13 +471,9 @@ void DrawObstaclesPanel() {
     for (int i = 0; i < static_cast<int>(obstacles.size()); i++) {
         const SceneObstacle& o = obstacles[i];
         ImGui::PushID(i);
-        char label[96];
-        std::snprintf(label, sizeof(label), "      %d   %s", i + 1, o.shape == EventShape::Circle ? "Circle" : "Rect");
-        const ImVec2 rowPos = ImGui::GetCursorScreenPos();
-        if (ImGui::Selectable(label, i == selectedObstacle)) selectedObstacle = i;
-        ImGui::GetWindowDrawList()->AddCircleFilled(
-            ImVec2(rowPos.x + ImGui::GetFontSize() * 0.7f, rowPos.y + ImGui::GetFrameHeight() * 0.5f - 2.f),
-            ImGui::GetFontSize() * 0.28f, ImGui::ColorConvertFloat4ToU32(ImVec4(o.color.r, o.color.g, o.color.b, 1.f)));
+        char text[64];
+        std::snprintf(text, sizeof(text), "%d   %s", i + 1, o.shape == EventShape::Circle ? "Circle" : "Rect");
+        if (ListRow(text, i == selectedObstacle, DotColor(o.color))) selectedObstacle = i;
         ImGui::PopID();
     }
 
@@ -400,37 +483,35 @@ void DrawObstaclesPanel() {
         std::snprintf(title, sizeof(title), "OBSTACLE %d", selectedObstacle + 1);
         Widgets::Caption(title);
         BeginCard("##obstacleInspector");
-        DrawColorRegionFields(o, ImGui::GetContentRegionAvail().x);
+        DrawColorRegionFields(o, 0.f);
         ImGui::Spacing();
-        const float bw = (ImGui::GetContentRegionAvail().x - ImGui::GetStyle().ItemSpacing.x) / 2.f;
-        if (ImGui::Button("Duplicate", ImVec2(bw, 0.f))) {
+        const int act = DuplicateDeleteRow();
+        if (act == 1) {
             SceneObstacle copy = o;
             copy.cx += 30.f; copy.cy -= 30.f;
             obstacles.push_back(copy);
             selectedObstacle = static_cast<int>(obstacles.size()) - 1;
-        } else {
-            ImGui::SameLine();
-            if (Widgets::DangerButton("Delete", ImVec2(bw, 0.f))) {
-                obstacles.erase(obstacles.begin() + selectedObstacle);
-                selectedObstacle = -1;
-            }
+        } else if (act == 2) {
+            obstacles.erase(obstacles.begin() + selectedObstacle);
+            selectedObstacle = -1;
         }
         EndCard();
     }
 }
 
-// Setup-only list of particle groups (see SceneGroup). Deleting them all gives an empty scene.
+// ---- Groups tab (setup only) -------------------------------------------------------------------
+
+// List of particle groups (see SceneGroup). Deleting them all gives an empty scene.
 void DrawGroupsPanel() {
     auto& groups = menuConfig.scene.groups;
     if (selectedGroup >= static_cast<int>(groups.size())) selectedGroup = -1;
     const float w = ImGui::GetContentRegionAvail().x;
     const float circleR = menuConfig.scene.particles.circleRadius;
 
-    ImGui::TextDisabled("Each group is a block of starting particles. Drag in the view to draw one,\n"
-                         "drag it to move it, its handles to resize it (hold Alt to resize from the\n"
-                         "center). Del removes the selected group; with none left the scene starts\n"
-                         "empty. Particle size is set in the Scene tab.");
-    ImGui::Spacing();
+    Widgets::SectionTitle("Particle groups",
+        "Each group is a block of starting particles. Drag in the view to draw one, drag it to move "
+        "it, its handles to resize it (hold Alt to resize from the center). Del removes the selected "
+        "group; with none left the scene starts empty. Particle size is set in the Scene tab.");
 
     if (Widgets::PrimaryButton("+ New group at center", ImVec2(w, 0.f))) {
         SceneGroup g = placeGroupTemplate;
@@ -439,13 +520,15 @@ void DrawGroupsPanel() {
         selectedGroup = static_cast<int>(groups.size()) - 1;
     }
 
-    if (ImGui::CollapsingHeader("New group defaults")) {
+    if (Widgets::Dropdown("New group defaults")) {
         static const char* ShapeNames[] = { "Circle", "Rect" };
+        const float dw = ImGui::GetContentRegionAvail().x;
         int shape = static_cast<int>(placeGroupTemplate.shape);
-        FormRow(w, "Shape");
+        FormRow(dw, "Shape");
         if (ImGui::Combo("##defGroupShape", &shape, ShapeNames, 2)) placeGroupTemplate.shape = static_cast<EventShape>(shape);
-        FormRow(w, "Packing (spacing x)");
-        ImGui::SliderFloat("##defGroupSpacing", &placeGroupTemplate.spacingScale, 0.5f, 2.0f, "%.2f");
+        FormRow(dw, "Packing (spacing x)");
+        Widgets::Slider("##defGroupSpacing", &placeGroupTemplate.spacingScale, 0.5f, 2.0f, "%.2f");
+        Widgets::EndDropdown();
     }
 
     Widgets::Caption("GROUPS");
@@ -454,14 +537,10 @@ void DrawGroupsPanel() {
         const SceneGroup& g = groups[i];
         const Color c = g.customColor ? g.color : menuConfig.scene.particles.circleColor;
         ImGui::PushID(i);
-        char label[96];
-        std::snprintf(label, sizeof(label), "      %d   %s   %d", i + 1, g.shape == EventShape::Circle ? "Circle" : "Rect",
+        char text[96];
+        std::snprintf(text, sizeof(text), "%d   %s   %d", i + 1, g.shape == EventShape::Circle ? "Circle" : "Rect",
                       GroupParticleCount(g, GroupSpacing(g, circleR)));
-        const ImVec2 rowPos = ImGui::GetCursorScreenPos();
-        if (ImGui::Selectable(label, i == selectedGroup)) selectedGroup = i;
-        ImGui::GetWindowDrawList()->AddCircleFilled(
-            ImVec2(rowPos.x + ImGui::GetFontSize() * 0.7f, rowPos.y + ImGui::GetFrameHeight() * 0.5f - 2.f),
-            ImGui::GetFontSize() * 0.28f, ImGui::ColorConvertFloat4ToU32(ImVec4(c.r, c.g, c.b, 1.f)));
+        if (ListRow(text, i == selectedGroup, DotColor(c))) selectedGroup = i;
         ImGui::PopID();
     }
 
@@ -472,9 +551,9 @@ void DrawGroupsPanel() {
         Widgets::Caption(title);
         BeginCard("##groupInspector");
         const float cw = ImGui::GetContentRegionAvail().x;
-        DrawColorRegionFields(g, cw, /*withColor=*/false);
+        DrawColorRegionFields(g, 0.f, /*withColor=*/false);
         FormRow(cw, "Packing (spacing x)");
-        if (ImGui::SliderFloat("##groupSpacing", &g.spacingScale, 0.5f, 2.0f, "%.2f"))
+        if (Widgets::Slider("##groupSpacing", &g.spacingScale, 0.5f, 2.0f, "%.2f"))
             SnapGroupToLattice(g, GroupSpacing(g, circleR));
         const float spacing = GroupSpacing(g, circleR);
         if (g.shape != EventShape::Circle) {
@@ -485,11 +564,16 @@ void DrawGroupsPanel() {
                 GroupGrid(g, spacing, nx, ny);
                 if (nx > 0) { g.cols = nx; g.rows = ny; }
             }
-            FormRow(cw, "Columns");
-            const bool colsEdited = ImGui::InputInt("##groupCols", &g.cols, 1, 10);
-            FormRow(cw, "Rows");
-            const bool rowsEdited = ImGui::InputInt("##groupRows", &g.rows, 1, 10);
-            ImGui::Checkbox("Fix size", &g.fixSize);
+            bool colsEdited = false, rowsEdited = false;
+            if (Widgets::Dropdown("Grid (columns x rows)")) {
+                const float gw = ImGui::GetContentRegionAvail().x;
+                FormRow(gw, "Columns");
+                colsEdited = ImGui::InputInt("##groupCols", &g.cols, 1, 10);
+                FormRow(gw, "Rows");
+                rowsEdited = ImGui::InputInt("##groupRows", &g.rows, 1, 10);
+                Widgets::Switch("Fix size", &g.fixSize);
+                Widgets::EndDropdown();
+            }
             if (colsEdited || rowsEdited || g.fixSize) {
                 const bool wasFixed = g.fixSize;
                 g.fixSize = true;
@@ -506,145 +590,67 @@ void DrawGroupsPanel() {
         ImGui::EndDisabled();
         // Fits the lattice to the box at the current spacing and particle size: rounds the box to
         // whole cells, so the count becomes exactly what fills it (a circle already fills its disk).
-        if (ImGui::Button("Fill group", ImVec2(cw, 0.f))) {
+        if (Widgets::OutlineButton("Fill group", ImVec2(cw, 0.f))) {
             SnapGroupToLattice(g, spacing);
             count = GroupParticleCount(g, spacing);
         }
         ImGui::TextDisabled("spacing %.1f px  |  particle radius %.1f px", spacing, circleR);
-        ImGui::Checkbox("Own color", &g.customColor);
-        if (g.customColor) {
-            const float swatchSize = ImGui::GetFrameHeight();
-            ImGui::SameLine(cw - swatchSize);
-            ImGui::ColorEdit4("##groupColor", &g.color.r, ImGuiColorEditFlags_NoInputs);
-        } else {
-            ImGui::SameLine();
-            ImGui::TextDisabled("(scene particle color)");
-        }
+        Widgets::Switch("Own color", &g.customColor);
+        if (g.customColor) ColorRow("Group color", "##groupColor", g.color);
+        else               ImGui::TextDisabled("Uses the scene particle color.");
         ImGui::Spacing();
-        const float bw = (ImGui::GetContentRegionAvail().x - ImGui::GetStyle().ItemSpacing.x) / 2.f;
-        if (ImGui::Button("Duplicate", ImVec2(bw, 0.f))) {
+        const int act = DuplicateDeleteRow();
+        if (act == 1) {
             SceneGroup copy = g;
             copy.cx += 30.f; copy.cy -= 30.f;
             groups.push_back(copy);
             selectedGroup = static_cast<int>(groups.size()) - 1;
-        } else {
-            ImGui::SameLine();
-            if (Widgets::DangerButton("Delete", ImVec2(bw, 0.f))) {
-                groups.erase(groups.begin() + selectedGroup);
-                selectedGroup = -1;
-            }
+        } else if (act == 2) {
+            groups.erase(groups.begin() + selectedGroup);
+            selectedGroup = -1;
         }
         EndCard();
     }
 }
 
-void DrawGroupsWindow() {
-    groupsTabActive = false;
-    if (appState != AppState::Menu) return;
-    if (const ImGuiWindow* rw = ImGui::FindWindowByName(Workspace::RightPanelId); rw && rw->DockId)
-        ImGui::SetNextWindowDockID(rw->DockId, ImGuiCond_FirstUseEver);
-    if (ImGui::Begin("Groups###GroupsPanel")) {
-        groupsTabActive = true;
-        ImGui::PushTextWrapPos(0.f);
-        DrawGroupsPanel();
-        ImGui::PopTextWrapPos();
+// ---- The right panel ---------------------------------------------------------------------------
+
+// Brings a layer's tab to the front and expands the panel. Layers: 0 groups, 1 obstacles, 2 colors, 3 events.
+static void ShowRightTab(int layer) {
+    switch (layer) {
+        case 0: rightTab = RightTab::Groups;    break;
+        case 1: rightTab = RightTab::Obstacles; break;
+        case 2: rightTab = RightTab::Colors;    break;
+        case 3: rightTab = RightTab::Events;    break;
+        default: return;
     }
-    ImGui::End();
+    Workspace::SetOpen(Workspace::Side::Right, true);
 }
 
-// Own window, docked as a tab beside "Events" and "Persistent Color" on first appearance.
-void DrawObstaclesWindow() {
-    obstaclesTabActive = false;
-    if (appState != AppState::Menu) return;
-    if (const ImGuiWindow* rw = ImGui::FindWindowByName(Workspace::RightPanelId); rw && rw->DockId)
-        ImGui::SetNextWindowDockID(rw->DockId, ImGuiCond_FirstUseEver);
-    if (ImGui::Begin("Obstacles###ObstaclesPanel")) {
-        obstaclesTabActive = true;
-        ImGui::PushTextWrapPos(0.f);
-        DrawObstaclesPanel();
-        ImGui::PopTextWrapPos();
-    }
-    ImGui::End();
-}
-
-void DrawEventsPanel() {
-    if (ImGui::Begin("Events###RightPanel")) {
-        const bool locked = appState == AppState::Rendering;
-        const bool live   = appState != AppState::Menu;
-        ImGui::BeginDisabled(locked);
-        ImGui::PushTextWrapPos(0.f);
-
-        auto& events = UiEvents();
-        if (selectedEvent >= static_cast<int>(events.size())) selectedEvent = -1;
-        const float w = ImGui::GetContentRegionAvail().x;
-
-        ImGui::TextDisabled("Drag in the view to draw an area. Drag an area to move it, its handles to\n"
-                             "resize it (each side/corner; hold Alt to resize from the center) or\n"
-                             "aim the push. Del removes the selected event.");
-        ImGui::Spacing();
-
-        if (Widgets::PrimaryButton("+ New event at center", ImVec2(w, 0.f))) {
-            SceneEvent e = placeEventTemplate;
-            e.cx = 0.f; e.cy = 0.f;
-            if (live) e.startTime = static_cast<float>(simTime);
-            events.push_back(e);
-            if (live) eventFired.resize(events.size(), 0);
-            selectedEvent = static_cast<int>(events.size()) - 1;
-        }
-
-        if (ImGui::CollapsingHeader("New event defaults")) DrawEventDefaults(w);
-
-        Widgets::Caption("EVENTS");
-        if (events.empty()) ImGui::TextDisabled("None yet.");
-        for (int i = 0; i < static_cast<int>(events.size()); i++) {
-            const SceneEvent& e = events[i];
-            ImGui::PushID(i);
-            char label[96];
-            std::snprintf(label, sizeof(label), "      %d   %s | %s", i + 1,
-                          e.shape == EventShape::Circle ? "Circle" : "Rect",
-                          e.mode == EventMode::Once ? "one-shot kick" : e.mode == EventMode::Field ? "vector field" : "continuous push");
-            const ImVec2 rowPos = ImGui::GetCursorScreenPos();
-            if (ImGui::Selectable(label, i == selectedEvent)) selectedEvent = i;
-            const ImVec4 col = e.mode == EventMode::Once ? Theme::Amber : e.mode == EventMode::Field ? Theme::Teal : Theme::Violet;
-            ImGui::GetWindowDrawList()->AddCircleFilled(
-                ImVec2(rowPos.x + ImGui::GetFontSize() * 0.7f, rowPos.y + ImGui::GetFrameHeight() * 0.5f - 2.f),
-                ImGui::GetFontSize() * 0.28f, Theme::U32(col));
-            ImGui::PopID();
-        }
-
-        if (selectedEvent >= 0) {
-            SceneEvent& e = events[selectedEvent];
-            char title[32];
-            std::snprintf(title, sizeof(title), "EVENT %d", selectedEvent + 1);
-            Widgets::Caption(title);
-            BeginCard("##eventInspector");
-            DrawEventFields(e, ImGui::GetContentRegionAvail().x);
+// Groups / Obstacles / Colors / Events share one glass panel. While running only Events applies.
+void DrawRightPanel() {
+    groupsTabActive = obstaclesTabActive = colorsTabActive = false;
+    const bool menu = appState == AppState::Menu;
+    if (Workspace::BeginPanel(Workspace::Side::Right, "##RightPanel")) {
+        if (!menu) rightTab = RightTab::Events;
+        if (menu) {
+            static const char* labels[] = { "Groups", "Solids", "Colors", "Events" };
+            int sel = static_cast<int>(rightTab);
+            if (Widgets::Segmented("##rightTabs", labels, 4, &sel, -1.f)) rightTab = static_cast<RightTab>(sel);
             ImGui::Spacing();
-            const float bw = (ImGui::GetContentRegionAvail().x - ImGui::GetStyle().ItemSpacing.x * 2.f) / 3.f;
-            ImGui::BeginDisabled(!live);
-            if (ImGui::Button("Fire now", ImVec2(bw, 0.f))) {
-                e.startTime = static_cast<float>(simTime);
-                if (selectedEvent < static_cast<int>(eventFired.size())) eventFired[selectedEvent] = 0;
-            }
-            ImGui::EndDisabled();
-            ImGui::SameLine();
-            if (ImGui::Button("Duplicate", ImVec2(bw, 0.f))) {
-                SceneEvent copy = e;
-                copy.cx += 30.f; copy.cy -= 30.f;
-                events.push_back(copy);
-                if (live) eventFired.resize(events.size(), 0);
-                selectedEvent = static_cast<int>(events.size()) - 1;
-            } else {
-                ImGui::SameLine();
-                if (Widgets::DangerButton("Delete", ImVec2(bw, 0.f))) RemoveEventAt(events, selectedEvent);
-            }
-            EndCard();
         }
-
+        ImGui::BeginChild("##rightScroll", ImVec2(0.f, 0.f));
+        ImGui::PushTextWrapPos(0.f);
+        switch (rightTab) {
+            case RightTab::Groups:    groupsTabActive    = menu; DrawGroupsPanel();       break;
+            case RightTab::Obstacles: obstaclesTabActive = menu; DrawObstaclesPanel();    break;
+            case RightTab::Colors:    colorsTabActive    = menu; DrawColorRegionsPanel(); break;
+            case RightTab::Events:    DrawEventsContent();                                break;
+        }
         ImGui::PopTextWrapPos();
-        ImGui::EndDisabled();
+        ImGui::EndChild();
     }
-    ImGui::End();
+    Workspace::EndPanel();
 }
 
 // ---- Sim view: scene preview (setup) + event gizmos -----------------------------------------
@@ -796,19 +802,13 @@ void SelectShapeOnDoubleClick(const EventGizmo::View& view) {
     PickSmallestHit(s.colorRegions, wx, wy, 2, bestLayer, bestIndex, bestArea);
     PickSmallestHit(s.events,       wx, wy, 3, bestLayer, bestIndex, bestArea);
 
-    // Brings a docked panel's tab to the front (SetWindowFocus alone may not reselect it).
-    auto showTab = [](const char* name) {
-        ImGuiWindow* w = ImGui::FindWindowByName(name);
-        if (!w) return;
-        if (w->DockNode && w->DockNode->TabBar)
-            w->DockNode->TabBar->NextSelectedTabId = w->TabId;
-        ImGui::SetWindowFocus(name);
-    };
+    // Brings the layer's tab to the front (and expands the panel).
+    ShowRightTab(bestLayer);
     switch (bestLayer) {
-        case 0: selectedGroup    = bestIndex; showTab("Groups###GroupsPanel");           break;
-        case 1: selectedObstacle = bestIndex; showTab("Obstacles###ObstaclesPanel");     break;
-        case 2: selectedRegion   = bestIndex; showTab("Persistent Color###ColorsPanel"); break;
-        case 3: selectedEvent    = bestIndex; showTab("Events###RightPanel");            break;
+        case 0: selectedGroup    = bestIndex; break;
+        case 1: selectedObstacle = bestIndex; break;
+        case 2: selectedRegion   = bestIndex; break;
+        case 3: selectedEvent    = bestIndex; break;
         default: break;
     }
 }

@@ -139,6 +139,8 @@ add_executable(${NAME}
         src/renderer/Window.cpp
         src/renderer/VulkanContext.cpp
         src/ui/Workspace.cpp
+        src/ui/Widgets.cpp
+        src/ui/Style.cpp
         src/ui/EventGizmo.cpp
         src/util/Profiler.cpp
         src/util/ThreadPool.cpp

@@ -224,7 +224,7 @@ void RestartSimulation();
 void ReturnToMenu();
 void AdvanceQueue();
 
-// ---- UI (EngineUi.cpp, EnginePanels.cpp) -------------------------------------------------------
+// ---- UI (EngineUi.cpp, EnginePanels.cpp; widgets in ui/Widgets.h) -------------------------------------------------------
 
 // The single UI callback, and the stripped-down one used when the sim thread is unresponsive.
 void DrawUi();
@@ -232,11 +232,9 @@ void DrawUnresponsiveUi();
 // Menu state: draws a physics-free preview of the scene's particles through the renderer.
 void AddMenuPreviewParticles();
 
-// Panels drawn by DrawUi (EnginePanels.cpp). DrawSimOverlay draws the sim-view gizmos and the setup preview.
-void DrawEventsPanel();
-void DrawColorsWindow();
-void DrawGroupsWindow();
-void DrawObstaclesWindow();
+// The right glass panel (Groups / Solids / Colors / Events tabs) drawn by DrawUi (EnginePanels.cpp).
+// DrawSimOverlay draws the sim-view gizmos and the setup preview.
+void DrawRightPanel();
 void DrawSimOverlay(const Workspace::Frame& frame);
 
 // Container half-extents as the setup view shows them (same rule as DrawSimOverlay's preview).
