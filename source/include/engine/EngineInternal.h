@@ -75,7 +75,11 @@ struct QueueEntry {
 // Live coloring: recolors every particle by a simulation field instead of its scene color. Each
 // field has its own editable ramp: how field values map to 0..1 (range + curve), and the color
 // stops that 0..1 is looked up in.
-enum class ColorMode { Off, Speed, Pressure, Density };
+// Compression = density / target density; SpeedVsFlow = |v - mean v|; Rotation = angular velocity about
+// the view center; Radial = velocity component away from the center.
+enum class ColorMode { Off, Speed, Pressure, Density, Compression, KineticEnergy, SpeedVsFlow, Acceleration,
+                       Direction, Height, Distance, Rotation, Radial };
+constexpr int ColorModeCount = 13;
 
 // Where the ramp's 0 and 1 sit in field units.
 //   Auto:       this frame's min..max.
@@ -86,9 +90,14 @@ enum class ColorRangeMode { Auto, Percentile, Fixed };
 // How the normalized value is reshaped before the stop lookup.
 //   Linear: as is.  Gamma: t^gamma (<1 spreads the low end, >1 the high end).
 //   Log:    log-scaled between the range ends; spreads the low end for heavy-tailed fields.
-enum class ColorCurve { Linear, Gamma, Log };
+//   Exponential: (e^(k t) - 1) / (e^k - 1); k > 0 pushes color change to the high end, k < 0 to the low end.
+//   Custom: a hand-drawn curve through editable control points (see ColorRamp::curvePts).
+enum class ColorCurve { Linear, Gamma, Log, Exponential, Custom };
 
 constexpr int MaxColorStops = 8;
+constexpr int MaxCurvePoints = 10;
+constexpr int HistBins = 48;
+struct CurvePoint { float x, y; }; // both 0..1; first point x = 0, last x = 1
 struct ColorStop { float pos; Color color; }; // pos in 0..1
 struct ColorRamp {
     ColorStop      stops[MaxColorStops];
@@ -101,6 +110,10 @@ struct ColorRamp {
     ColorCurve     curve      = ColorCurve::Linear;
     float          gamma      = 1.f;
     bool           banded     = false; // hard steps between stops instead of blending
+    float          expRate    = 3.f;   // Exponential curve rate k
+    CurvePoint     curvePts[MaxCurvePoints] = { {0.f, 0.f}, {1.f, 1.f} }; // Custom curve, sorted by x
+    int            curveCount = 2;
+    float          hist[HistBins] = {}; // last frame's value distribution over [lastLo, lastHi], max-normalized
     // Last frame's resolved range and raw min/max, shown in the UI and used by "Use current".
     float          lastLo = 0.f, lastHi = 0.f, lastMin = 0.f, lastMax = 0.f;
 };
@@ -161,8 +174,9 @@ extern ProfileLogger profileLogger;
 
 // Live coloring.
 extern ColorMode  colorMode;
-extern const char* ColorModeNames[4];
-extern ColorRamp  colorRamps[]; // indexed by ColorMode; entry 0 (Off) is unused
+extern const char* ColorModeNames[ColorModeCount];
+extern ColorRamp  colorRamps[ColorModeCount]; // indexed by ColorMode; entry 0 (Off) is unused
+extern Vec2 colorMeanVel; // mean particle velocity this frame, set before FieldValue calls (SpeedVsFlow)
 float FieldValue(const Object& o, ColorMode mode);
 Color LerpColor(const Color& a, const Color& b, float t);
 // Color at normalized position t (0..1) along the ramp's stops.
@@ -173,6 +187,8 @@ void  ResolveRampRange(ColorRamp& ramp, std::vector<float>& values, float& lo, f
 // Maps a field value to 0..1 through the range and curve.
 float NormalizeRampValue(const ColorRamp& ramp, float v, float lo, float hi);
 void  SortRampStops(ColorRamp& ramp);
+// The Custom curve's y at x (monotone cubic through the control points), clamped to 0..1.
+float EvalCustomCurve(const ColorRamp& ramp, float x);
 
 // ---- Events ------------------------------------------------------------------------------------
 

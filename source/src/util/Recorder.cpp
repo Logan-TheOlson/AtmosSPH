@@ -1,4 +1,5 @@
 #include "util/Recorder.h"
+#include "util/AppDir.h"
 #include <algorithm>
 #include <chrono>
 #include <sstream>
@@ -22,13 +23,31 @@ bool Recorder::Start(const std::string& outputPath, int width, int height, int f
     // the machine (with the cheapest preset) to keep encoding from slowing the sim.
     const unsigned encoderThreads = std::max(1u, std::thread::hardware_concurrency() / 4);
 
+    // A bundled ffmpeg next to the executable wins over whatever is on PATH.
+    std::string ffmpeg = "ffmpeg";
+    {
+#ifdef _WIN32
+        const auto bundled = ExeDir() / "ffmpeg.exe";
+#else
+        const auto bundled = ExeDir() / "ffmpeg";
+#endif
+        std::error_code ec;
+        if (std::filesystem::exists(bundled, ec)) ffmpeg = "\"" + bundled.string() + "\"";
+    }
+
     std::ostringstream cmd;
-    cmd << "ffmpeg -y -loglevel error"
+#ifdef _WIN32
+    cmd << '"'; // cmd.exe strips the outer quotes, keeping the quoted ffmpeg path and output path intact
+#endif
+    cmd << ffmpeg << " -y -loglevel error"
         << " -f rawvideo -pixel_format " << pixelFormat
         << " -video_size " << width << 'x' << height
         << " -framerate " << fps
         << " -i - -c:v libx264 -threads " << encoderThreads << " -preset ultrafast -crf 20 -pix_fmt yuv420p"
         << " \"" << outputPath << "\"";
+#ifdef _WIN32
+    cmd << '"';
+#endif
 
 #ifdef _WIN32
     fprintf(stderr, "[rec-dbg] launching: %s\n", cmd.str().c_str()); // TEMP-DEBUG

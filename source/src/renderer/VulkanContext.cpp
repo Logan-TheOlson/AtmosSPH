@@ -7,6 +7,7 @@
 #include <imgui_impl_vulkan.h>
 #include <algorithm>
 #include "ui/Style.h"
+#include "util/EmbeddedAssets.h"
 #include "ui/Theme.h"
 #include <chrono>
 #include <iostream>
@@ -19,18 +20,23 @@ static void chk(VkResult r) {
     if (r != VK_SUCCESS) { std::cerr << "Vulkan error: " << r << "\n"; exit(1); }
 }
 
+// Shaders are compiled into the executable (util/EmbeddedAssets.h); no files are read at runtime.
 static std::vector<uint32_t> LoadSpv(const char* name) {
-    static std::string base = [] {
-        const char* b = SDL_GetBasePath();
-        return std::string(b ? b : "");
-    }();
-    std::string path = base + "shaders/" + name;
-    FILE* f = fopen(path.c_str(), "rb");
-    if (!f) { fprintf(stderr, "Cannot open shader: %s\n", path.c_str()); exit(1); }
-    fseek(f, 0, SEEK_END); size_t size = ftell(f); fseek(f, 0, SEEK_SET);
-    std::vector<uint32_t> buf(size / 4);
-    fread(buf.data(), 1, size, f); fclose(f);
-    return buf;
+    struct Blob { const char* name; const unsigned char* data; unsigned long size; };
+    static const Blob blobs[] = {
+        { "circle.vert.spv", Embedded_circle_vert, Embedded_circle_vert_size },
+        { "circle.frag.spv", Embedded_circle_frag, Embedded_circle_frag_size },
+        { "rect.vert.spv",   Embedded_rect_vert,   Embedded_rect_vert_size },
+        { "rect.frag.spv",   Embedded_rect_frag,   Embedded_rect_frag_size },
+    };
+    for (const Blob& b : blobs) {
+        if (std::strcmp(b.name, name) != 0) continue;
+        std::vector<uint32_t> buf(b.size / 4);
+        std::memcpy(buf.data(), b.data, buf.size() * 4);
+        return buf;
+    }
+    fprintf(stderr, "Unknown embedded shader: %s\n", name);
+    exit(1);
 }
 
 static VkShaderModule MakeShader(VkDevice device, const std::vector<uint32_t>& code) {
@@ -178,15 +184,14 @@ void VulkanContext::InitImGui(SDL_Window* window) {
     ImGui::GetIO().IniFilename = nullptr; // fixed layout: nothing worth persisting
     Style::Apply();
 
-    // Karla, fetched with imgui (misc/fonts) and copied next to the exe by CMake's Fonts target,
-    // replaces ImGui's default bitmap font.
+    // Karla (embedded in the executable) replaces ImGui's default bitmap font.
     ImGuiIO& io = ImGui::GetIO();
-    const char* baseDir = SDL_GetBasePath();
-    std::string fontPath = std::string(baseDir ? baseDir : "") + "fonts/Karla-Regular.ttf";
     ImFontConfig fontCfg;
     fontCfg.OversampleH = 3;
     fontCfg.OversampleV = 1;
-    if (!io.Fonts->AddFontFromFileTTF(fontPath.c_str(), 22.0f, &fontCfg))
+    fontCfg.FontDataOwnedByAtlas = false; // the bytes live in the executable
+    if (!io.Fonts->AddFontFromMemoryTTF(const_cast<unsigned char*>(Embedded_font_karla),
+                                        static_cast<int>(Embedded_font_karla_size), 22.0f, &fontCfg))
         io.Fonts->AddFontDefault();
 
     ImGui_ImplSDL3_InitForVulkan(window);

@@ -208,6 +208,9 @@ static void DrawAndSubmitFrame(float dt, bool offscreen) {
     static std::vector<float> fieldValues; // reused across frames; ResolveRampRange may reorder it
     if (coloring) {
         fieldValues.resize(objects.size());
+        Vec2 sumV(0.f, 0.f);
+        for (const Object& o : objects) sumV += o.vel;
+        colorMeanVel = sumV * (1.f / static_cast<float>(objects.size()));
         for (size_t i = 0; i < objects.size(); i++) fieldValues[i] = FieldValue(objects[i], colorMode);
         ResolveRampRange(colorRamps[static_cast<int>(colorMode)], fieldValues, colorLo, colorHi);
     }

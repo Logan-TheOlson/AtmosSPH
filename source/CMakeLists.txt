@@ -7,6 +7,9 @@ if (NOT CMAKE_BUILD_TYPE AND NOT CMAKE_CONFIGURATION_TYPES)
     set(CMAKE_BUILD_TYPE Release CACHE STRING "Build type" FORCE)
 endif()
 
+option(STJARNA_STATIC   "Link SDL3 and the C++ runtime statically: a self-contained release build" OFF)
+option(STJARNA_PORTABLE "Target a baseline x86-64 CPU instead of -march=native (for builds you share)" OFF)
+
 include(FetchContent)
 FetchContent_Declare(imgui
         GIT_REPOSITORY https://github.com/ocornut/imgui
@@ -37,7 +40,22 @@ endif()
 find_package(Vulkan REQUIRED)
 
 # Clean, Cross-Platform discovery for SDL3
-if (WIN32)
+if (STJARNA_STATIC)
+    # Build SDL3 from source as a static library so the executable needs no SDL3 install/DLL.
+    set(SDL_SHARED OFF CACHE BOOL "" FORCE)
+    set(SDL_STATIC ON  CACHE BOOL "" FORCE)
+    set(SDL_TESTS  OFF CACHE BOOL "" FORCE)
+    set(SDL_TEST_LIBRARY OFF CACHE BOOL "" FORCE)
+    set(SDL_INSTALL OFF CACHE BOOL "" FORCE)
+    FetchContent_Declare(SDL3
+            GIT_REPOSITORY https://github.com/libsdl-org/SDL
+            GIT_TAG        release-3.4.20
+            GIT_SHALLOW    TRUE
+    )
+    FetchContent_MakeAvailable(SDL3)
+    set(SDL_LIBRARY SDL3::SDL3-static)
+    find_program(GLSLC glslc HINTS "$ENV{VULKAN_SDK}/Bin" "$ENV{VULKAN_SDK}/bin" REQUIRED)
+elseif (WIN32)
     set(SDL3_ROOT "C:/SDL3/x86_64-w64-mingw32" CACHE PATH "Root directory of the SDL3 SDK (containing lib/)")
     find_library(SDL_LIBRARY NAMES SDL3 HINTS "${SDL3_ROOT}/lib" REQUIRED)
     find_program(GLSLC glslc HINTS "$ENV{VULKAN_SDK}/Bin" "$ENV{VULKAN_SDK}/bin" REQUIRED)
@@ -73,17 +91,28 @@ add_custom_target(Shaders DEPENDS
         ${SHADER_OUT}/rect.vert.spv ${SHADER_OUT}/rect.frag.spv
 )
 
-# Karla ships with the fetched imgui source (misc/fonts) — copy it next to the exe so
-# VulkanContext::InitImGui can load a real sans-serif font instead of ImGui's default bitmap font.
-set(FONT_OUT ${CMAKE_RUNTIME_OUTPUT_DIRECTORY}/fonts)
-add_custom_command(
-        OUTPUT  ${FONT_OUT}/Karla-Regular.ttf
-        COMMAND ${CMAKE_COMMAND} -E make_directory ${FONT_OUT}
-        COMMAND ${CMAKE_COMMAND} -E copy ${imgui_SOURCE_DIR}/misc/fonts/Karla-Regular.ttf ${FONT_OUT}/Karla-Regular.ttf
-        DEPENDS ${imgui_SOURCE_DIR}/misc/fonts/Karla-Regular.ttf
-        VERBATIM
-)
-add_custom_target(Fonts DEPENDS ${FONT_OUT}/Karla-Regular.ttf)
+# Shaders and the Karla UI font (shipped with imgui's misc/fonts) are embedded into the executable
+# as byte arrays, so a release needs no files next to it.
+set(EMBED_DIR ${CMAKE_BINARY_DIR}/embedded)
+set(EMBEDDED_SOURCES "")
+function(embed_file input symbol)
+    set(out ${EMBED_DIR}/${symbol}.cpp)
+    add_custom_command(
+            OUTPUT  ${out}
+            COMMAND ${CMAKE_COMMAND} -E make_directory ${EMBED_DIR}
+            COMMAND ${CMAKE_COMMAND} -DINPUT=${input} -DOUTPUT=${out} -DSYMBOL=${symbol}
+                    -P ${CMAKE_CURRENT_SOURCE_DIR}/cmake/EmbedFile.cmake
+            DEPENDS ${input} ${CMAKE_CURRENT_SOURCE_DIR}/cmake/EmbedFile.cmake
+            VERBATIM
+    )
+    list(APPEND EMBEDDED_SOURCES ${out})
+    set(EMBEDDED_SOURCES ${EMBEDDED_SOURCES} PARENT_SCOPE)
+endfunction()
+embed_file(${SHADER_OUT}/circle.vert.spv Embedded_circle_vert)
+embed_file(${SHADER_OUT}/circle.frag.spv Embedded_circle_frag)
+embed_file(${SHADER_OUT}/rect.vert.spv   Embedded_rect_vert)
+embed_file(${SHADER_OUT}/rect.frag.spv   Embedded_rect_frag)
+embed_file(${imgui_SOURCE_DIR}/misc/fonts/Karla-Regular.ttf Embedded_font_karla)
 
 # Safe Platform Platform Flags
 if (WIN32)
@@ -148,6 +177,8 @@ add_executable(${NAME}
         src/util/DataRecorder.cpp
         src/util/RunNaming.cpp
         src/util/Vector.cpp
+        src/util/AppDir.cpp
+        ${EMBEDDED_SOURCES}
         src/util/ColorPattern.cpp
         src/physics/GravityParams.cpp
         src/physics/Quadtree.cpp
@@ -165,25 +196,35 @@ set_target_properties(${NAME} PROPERTIES DEBUGGER_WORKING_DIRECTORY ${CMAKE_CURR
 target_compile_features(${NAME} PRIVATE cxx_std_20)
 
 if (CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
-    target_compile_options(${NAME} PRIVATE $<$<CONFIG:Release>:-O3 -march=native>)
+    if (STJARNA_PORTABLE)
+        target_compile_options(${NAME} PRIVATE $<$<CONFIG:Release>:-O3 -march=x86-64-v2 -mtune=generic>)
+    else()
+        target_compile_options(${NAME} PRIVATE $<$<CONFIG:Release>:-O3 -march=native>)
+    endif()
 elseif (MSVC)
     target_compile_options(${NAME} PRIVATE $<$<CONFIG:Release>:/O2 /arch:AVX2>)
 endif()
 target_link_libraries(${NAME} PRIVATE ${SDL_LIBRARY} imgui_lib volk)
-add_dependencies(${NAME} Shaders Fonts)
+add_dependencies(${NAME} Shaders)
 
 if (MINGW)
     target_link_options(${NAME} PRIVATE -static-libgcc -static-libstdc++ -mwindows)
-    get_filename_component(MINGW_BIN_DIR "${CMAKE_CXX_COMPILER}" DIRECTORY)
-    add_custom_command(TARGET ${NAME} POST_BUILD
-            COMMAND ${CMAKE_COMMAND} -E copy_if_different
-            "${MINGW_BIN_DIR}/libwinpthread-1.dll" "$<TARGET_FILE_DIR:${NAME}>"
-            VERBATIM
-    )
+    if (STJARNA_STATIC)
+        target_link_options(${NAME} PRIVATE -static)  # winpthread etc. linked in: no extra DLLs
+    else()
+        get_filename_component(MINGW_BIN_DIR "${CMAKE_CXX_COMPILER}" DIRECTORY)
+        add_custom_command(TARGET ${NAME} POST_BUILD
+                COMMAND ${CMAKE_COMMAND} -E copy_if_different
+                "${MINGW_BIN_DIR}/libwinpthread-1.dll" "$<TARGET_FILE_DIR:${NAME}>"
+                VERBATIM
+        )
+    endif()
+elseif (STJARNA_STATIC AND UNIX AND NOT APPLE)
+    target_link_options(${NAME} PRIVATE -static-libgcc -static-libstdc++)
 endif ()
 
 # Fixed: Wrapped inside an if(WIN32) block so it won't crash Linux builds
-if (WIN32)
+if (WIN32 AND NOT STJARNA_STATIC)
     add_custom_command(TARGET ${NAME} POST_BUILD
             COMMAND ${CMAKE_COMMAND} -E copy_if_different
             "${SDL3_ROOT}/bin/SDL3.dll" "$<TARGET_FILE_DIR:${NAME}>"

@@ -1,0 +1,91 @@
+# Builds self-contained downloads for Linux (AppImage + tar.gz) and Windows (zip + installer).
+# Push a tag like v1.0.0 to publish a GitHub Release; "Run workflow" builds the files as artifacts only.
+name: release
+
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  linux:
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install build dependencies (SDL3 is built from source, statically)
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ninja-build libx11-dev libxext-dev libxcursor-dev libxi-dev libxrandr-dev \
+            libxss-dev libxfixes-dev libxkbcommon-dev libwayland-dev wayland-protocols libdrm-dev libgbm-dev \
+            libegl1-mesa-dev libgl1-mesa-dev libudev-dev libasound2-dev libpulse-dev libdbus-1-dev libdecor-0-dev
+      - uses: humbletim/setup-vulkan-sdk@v1.2.1
+        with:
+          vulkan-query-version: 1.3.250.1
+          vulkan-components: Vulkan-Headers, Vulkan-Loader, glslc
+          vulkan-use-cache: true
+      - name: Build AppImage and tar.gz
+        run: source/packaging/make-linux-release.sh "${GITHUB_REF_NAME:-dev}"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: linux
+          path: source/dist/*
+
+  windows:
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: msys2 {0}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: msys2/setup-msys2@v2
+        with:
+          msystem: MINGW64
+          update: true
+          install: >-
+            git zip unzip curl
+            mingw-w64-x86_64-gcc mingw-w64-x86_64-cmake mingw-w64-x86_64-ninja
+            mingw-w64-x86_64-vulkan-headers mingw-w64-x86_64-vulkan-loader mingw-w64-x86_64-shaderc
+      - name: Build (static, portable CPU target)
+        run: |
+          cmake -S source -B source/build-release -G Ninja -DCMAKE_BUILD_TYPE=Release \
+                -DSTJARNA_STATIC=ON -DSTJARNA_PORTABLE=ON
+          cmake --build source/build-release
+      - name: Stage files (exe + bundled ffmpeg)
+        run: |
+          VERSION="${GITHUB_REF_NAME:-dev}"
+          mkdir -p source/dist/win
+          cp source/build-release/bin/Stjarna.exe source/dist/win/
+          strip source/dist/win/Stjarna.exe || true
+          curl -L --fail -o ffmpeg.zip https://github.com/BtbN/FFmpeg-Builds/releases/download/latest/ffmpeg-master-latest-win64-gpl.zip
+          unzip -q ffmpeg.zip
+          cp ffmpeg-master-latest-win64-gpl/bin/ffmpeg.exe source/dist/win/
+          cp ffmpeg-master-latest-win64-gpl/LICENSE.txt source/dist/win/FFMPEG-LICENSE-GPL.txt
+          (cd source/dist/win && zip -r "../Stjarna-$VERSION-windows-x86_64.zip" .)
+      - name: Installer (Inno Setup)
+        shell: pwsh
+        run: |
+          $v = if ($env:GITHUB_REF_NAME) { $env:GITHUB_REF_NAME } else { "dev" }
+          & "C:\Program Files (x86)\Inno Setup 6\ISCC.exe" "/DAppVersion=$v" source\packaging\stjarna.iss
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows
+          path: |
+            source/dist/*.zip
+            source/dist/*-setup.exe
+
+  publish:
+    needs: [linux, windows]
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: files
+          merge-multiple: true
+      - uses: softprops/action-gh-release@v2
+        with:
+          files: files/*
+          generate_release_notes: true

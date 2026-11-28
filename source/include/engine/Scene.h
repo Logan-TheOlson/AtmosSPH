@@ -23,8 +23,8 @@ struct SceneBoundary {
     // untouched) instead of bouncing. Sph.cpp also mirrors particles across the seam (see
     // ForEachPeriodicX) so density/pressure near it match an infinite domain.
     bool  periodicX  = false;
-    // Fill behind everything in the scene pass (live view and recordings). Defaults to Theme::Canvas.
-    Color backgroundColor = { 0.114f, 0.133f, 0.173f, 1.f };
+    // Fill behind everything in the scene pass (live view and recordings). Defaults to slate.
+    Color backgroundColor = { 0.20f, 0.22f, 0.27f, 1.f };
 };
 
 struct ScenePhysics {

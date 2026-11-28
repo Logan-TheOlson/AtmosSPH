@@ -45,17 +45,30 @@
 #include "engine/EngineInternal.h"
 
 
-// Visualizes a non-linear curve: a plot of field value (x, across the range) -> ramp position (y),
-// with the linear diagonal for reference and the stops' positions as horizontal guides, then the
-// resulting "effective" gradient: the color each field value actually gets, left to right.
-static void DrawCurvePreview(const ColorRamp& ramp, float contentWidth) {
+// Fills the Custom curve from a function sampled at `n` evenly spaced points.
+template <typename F>
+static void BakeCurve(ColorRamp& ramp, F f, int n = 6) {
+    n = std::clamp(n, 2, MaxCurvePoints);
+    for (int i = 0; i < n; i++) {
+        const float x = static_cast<float>(i) / (n - 1);
+        ramp.curvePts[i] = { x, std::clamp(f(x), 0.f, 1.f) };
+    }
+    ramp.curveCount = n;
+    ramp.curve = ColorCurve::Custom;
+}
+
+// The curve graph: field value (x, across the resolved range) -> ramp position (y), over a
+// histogram of the current values, the linear diagonal and the stops' positions as guides. With the
+// Custom curve the control points are draggable (double-click empty space adds one; double-click or
+// right-click a point removes it; hold Shift to snap to 0.05), so the gradient rate is drawn by
+// hand. Below it: the resulting "effective" gradient next to the plain one.
+static void DrawCurveEditor(ColorRamp& ramp, float contentWidth) {
     ImDrawList* dl   = ImGui::GetWindowDrawList();
-    const float plotH = std::floor(std::min(contentWidth * 0.55f, 140.f));
+    const float plotH = std::floor(std::min(contentWidth * 0.75f, 220.f));
     const float barH  = ImGui::GetFrameHeight() * 0.8f;
-    const ImU32 frameCol = ImGui::GetColorU32(ImGuiCol_Border);
-    const ImU32 guideCol = ImGui::GetColorU32(ImGuiCol_TextDisabled, 0.35f);
-    const ImU32 textCol  = ImGui::GetColorU32(ImGuiCol_TextDisabled);
+    const ImU32 guideCol = ImGui::GetColorU32(ImGuiCol_TextDisabled, 0.30f);
     constexpr int Samples = 128;
+    const bool custom = ramp.curve == ColorCurve::Custom;
 
     ImGui::Spacing();
     ImGui::TextDisabled("Value -> ramp position");
@@ -63,7 +76,71 @@ static void DrawCurvePreview(const ColorRamp& ramp, float contentWidth) {
     const ImVec2 p1(p0.x + contentWidth, p0.y + plotH);
     auto toScreen = [&](float x, float y) { return ImVec2(p0.x + x * contentWidth, p1.y - y * plotH); };
 
+    ImGui::InvisibleButton("##curveCanvas", ImVec2(contentWidth, plotH));
+    const bool hovered = ImGui::IsItemHovered();
+    const ImVec2 mouse = ImGui::GetIO().MousePos;
+    const float mx = std::clamp((mouse.x - p0.x) / contentWidth, 0.f, 1.f);
+    const float my = std::clamp((p1.y - mouse.y) / plotH, 0.f, 1.f);
+
+    static int dragIdx = -1;
+    const float hitR = 12.f;
+    auto pointAt = [&]() {
+        int best = -1; float bestD = hitR * hitR;
+        for (int i = 0; i < ramp.curveCount; i++) {
+            const ImVec2 sp = toScreen(ramp.curvePts[i].x, ramp.curvePts[i].y);
+            const float d = (sp.x - mouse.x) * (sp.x - mouse.x) + (sp.y - mouse.y) * (sp.y - mouse.y);
+            if (d < bestD) { bestD = d; best = i; }
+        }
+        return best;
+    };
+    auto removePoint = [&](int i) {
+        if (i <= 0 || i >= ramp.curveCount - 1) return; // the end points stay
+        for (int k = i; k + 1 < ramp.curveCount; k++) ramp.curvePts[k] = ramp.curvePts[k + 1];
+        ramp.curveCount--;
+    };
+    if (custom) {
+        if (ImGui::IsItemActivated()) dragIdx = pointAt();
+        if (!ImGui::IsItemActive()) dragIdx = -1;
+        if (hovered && ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left)) {
+            const int hit = pointAt();
+            if (hit >= 0) removePoint(hit);
+            else if (ramp.curveCount < MaxCurvePoints) {
+                int at = 1;
+                while (at < ramp.curveCount - 1 && ramp.curvePts[at].x < mx) at++;
+                for (int k = ramp.curveCount; k > at; k--) ramp.curvePts[k] = ramp.curvePts[k - 1];
+                ramp.curvePts[at] = { mx, EvalCustomCurve(ramp, mx) };
+                ramp.curveCount++;
+                dragIdx = -1;
+            }
+        }
+        if (hovered && ImGui::IsMouseClicked(ImGuiMouseButton_Right)) removePoint(pointAt());
+        if (dragIdx >= 0 && ImGui::IsItemActive()) {
+            const bool snap = ImGui::GetIO().KeyShift;
+            auto sn = [&](float v) { return snap ? std::round(v / 0.05f) * 0.05f : v; };
+            CurvePoint& pt = ramp.curvePts[dragIdx];
+            pt.y = std::clamp(sn(my), 0.f, 1.f);
+            if (dragIdx > 0 && dragIdx < ramp.curveCount - 1) {
+                const float lo = ramp.curvePts[dragIdx - 1].x + 0.01f, hi = ramp.curvePts[dragIdx + 1].x - 0.01f;
+                pt.x = std::clamp(sn(mx), lo, std::max(lo, hi));
+            }
+        }
+    }
+
     dl->AddRectFilled(p0, p1, Theme::U32(Theme::WithAlpha(Theme::Panel, 0.85f)), 8.f);
+    dl->PushClipRect(p0, p1, true);
+    // Grid.
+    for (int i = 1; i < 4; i++) {
+        const float f = i / 4.f;
+        dl->AddLine(toScreen(f, 0.f), toScreen(f, 1.f), IM_COL32(255, 255, 255, 14));
+        dl->AddLine(toScreen(0.f, f), toScreen(1.f, f), IM_COL32(255, 255, 255, 14));
+    }
+    // Where the field's values currently sit across the range.
+    for (int i = 0; i < HistBins; i++) {
+        const float x0 = static_cast<float>(i) / HistBins, x1 = static_cast<float>(i + 1) / HistBins;
+        if (ramp.hist[i] <= 0.f) continue;
+        dl->AddRectFilled(toScreen(x0, ramp.hist[i] * 0.45f), ImVec2(toScreen(x1, 0.f).x - 1.f, p1.y),
+                          Theme::U32(Theme::WithAlpha(Theme::Violet, 0.30f)));
+    }
     // Stop positions on the y axis: how much of the value range each color band gets is where the
     // curve crosses between two guides.
     for (int i = 0; i < ramp.stopCount; i++) {
@@ -75,7 +152,7 @@ static void DrawCurvePreview(const ColorRamp& ramp, float contentWidth) {
     }
     dl->AddLine(toScreen(0.f, 0.f), toScreen(1.f, 1.f), guideCol, 1.f); // linear reference
 
-    // The curve itself: an area under it tinted with the color each point maps to, then the line.
+    // The curve: an area under it tinted with the color each point maps to, then the line.
     ImVec2 prev = toScreen(0.f, NormalizeRampValue(ramp, 0.f, 0.f, 1.f));
     for (int i = 1; i <= Samples; i++) {
         const float x = static_cast<float>(i) / Samples;
@@ -83,18 +160,29 @@ static void DrawCurvePreview(const ColorRamp& ramp, float contentWidth) {
         const ImVec2 cur = toScreen(x, y);
         const Color c = SampleRamp(ramp, y);
         dl->AddRectFilled({ prev.x, std::min(prev.y, cur.y) }, { cur.x + 0.5f, p1.y },
-                          ImGui::ColorConvertFloat4ToU32({ c.r, c.g, c.b, 0.22f }));
+                          ImGui::ColorConvertFloat4ToU32({ c.r, c.g, c.b, 0.20f }));
         dl->AddLine(prev, cur, ImGui::ColorConvertFloat4ToU32({ c.r, c.g, c.b, 1.f }), 2.5f);
         prev = cur;
     }
-    // Midpoint readout: where the middle of the value range lands on the ramp.
-    const float mid = NormalizeRampValue(ramp, 0.5f, 0.f, 1.f);
-    dl->AddCircleFilled(toScreen(0.5f, mid), 3.5f, ImGui::GetColorU32(ImGuiCol_Text));
-    dl->AddRect(p0, p1, frameCol, 8.f);
-    char buf[48];
-    std::snprintf(buf, sizeof(buf), "mid value -> %.2f", mid);
-    dl->AddText({ p0.x + 10.f, p0.y + 4.f }, textCol, buf);
-    ImGui::Dummy({ contentWidth, plotH });
+    if (custom) {
+        const int hot = dragIdx >= 0 ? dragIdx : (hovered ? pointAt() : -1);
+        for (int i = 0; i < ramp.curveCount; i++) {
+            const ImVec2 sp = toScreen(ramp.curvePts[i].x, ramp.curvePts[i].y);
+            dl->AddCircleFilled(sp, i == hot ? 8.f : 6.f, Theme::U32(i == hot ? Theme::Mint : Theme::Text));
+            dl->AddCircle(sp, i == hot ? 8.f : 6.f, Theme::U32(Theme::Panel), 0, 2.f);
+        }
+        if (hovered || dragIdx >= 0) {
+            ImGui::SetTooltip("x %.2f  ->  y %.2f", dragIdx >= 0 ? ramp.curvePts[dragIdx].x : mx,
+                              dragIdx >= 0 ? ramp.curvePts[dragIdx].y : my);
+        }
+    } else {
+        const float mid = NormalizeRampValue(ramp, 0.5f, 0.f, 1.f);
+        dl->AddCircleFilled(toScreen(0.5f, mid), 3.5f, ImGui::GetColorU32(ImGuiCol_Text));
+    }
+    dl->PopClipRect();
+    dl->AddRect(p0, p1, Theme::U32(Theme::Border), 8.f);
+    ImGui::TextDisabled(custom ? "Drag points. Double-click: add / remove. Shift: snap."
+                               : "Pick a shape below, or edit the curve by hand.");
 
     // Effective gradient across the value range, with the plain ramp under it for comparison.
     auto drawBar = [&](bool curved) {
@@ -114,6 +202,7 @@ static void DrawCurvePreview(const ColorRamp& ramp, float contentWidth) {
     drawBar(false);
 
     // The resolved range's ends under the bars, in field units.
+    char buf[48];
     ImGui::TextDisabled("%.4g", ramp.lastLo);
     std::snprintf(buf, sizeof(buf), "%.4g", ramp.lastHi);
     ImGui::SameLine(std::max(contentWidth - ImGui::CalcTextSize(buf).x, 0.f));
@@ -180,26 +269,70 @@ void DrawColorByControls(float contentWidth) {
     }
     ImGui::TextDisabled("Range %.4g .. %.4g  (frame min %.4g, max %.4g)", ramp.lastLo, ramp.lastHi, ramp.lastMin, ramp.lastMax);
 
-    // ---- Presets: replace the stops with a common palette.
-    struct Palette { const char* name; int n; Color c[6]; };
+    // ---- Gradients: a gallery of ready-made ramps; click one to replace the stops.
+    struct Palette { const char* name; int n; Color c[8]; };
     static const Palette palettes[] = {
         { "Viridis", 5, { {0.27f,0.00f,0.33f,1}, {0.23f,0.32f,0.55f,1}, {0.13f,0.57f,0.55f,1}, {0.37f,0.79f,0.38f,1}, {0.99f,0.91f,0.14f,1} } },
+        { "Plasma", 5, { {0.05f,0.03f,0.53f,1}, {0.49f,0.01f,0.66f,1}, {0.80f,0.28f,0.47f,1}, {0.97f,0.59f,0.25f,1}, {0.94f,0.98f,0.13f,1} } },
         { "Inferno", 5, { {0.00f,0.00f,0.02f,1}, {0.34f,0.06f,0.43f,1}, {0.73f,0.21f,0.33f,1}, {0.98f,0.55f,0.04f,1}, {0.99f,1.00f,0.64f,1} } },
+        { "Magma", 5, { {0.00f,0.00f,0.02f,1}, {0.32f,0.07f,0.48f,1}, {0.72f,0.22f,0.47f,1}, {0.99f,0.60f,0.43f,1}, {0.99f,0.99f,0.75f,1} } },
+        { "Turbo", 7, { {0.19f,0.07f,0.23f,1}, {0.27f,0.51f,0.98f,1}, {0.10f,0.90f,0.70f,1}, {0.64f,0.99f,0.24f,1}, {0.98f,0.80f,0.18f,1}, {0.98f,0.40f,0.08f,1}, {0.48f,0.02f,0.01f,1} } },
         { "Rainbow", 6, { {0.19f,0.07f,0.23f,1}, {0.27f,0.51f,0.98f,1}, {0.10f,0.90f,0.70f,1}, {0.64f,0.99f,0.24f,1}, {0.98f,0.55f,0.13f,1}, {0.48f,0.02f,0.01f,1} } },
+        { "Spectral", 5, { {0.62f,0.00f,0.26f,1}, {0.99f,0.68f,0.38f,1}, {1.00f,1.00f,0.75f,1}, {0.67f,0.87f,0.64f,1}, {0.37f,0.31f,0.64f,1} } },
         { "Cool-warm", 3, { {0.23f,0.30f,0.75f,1}, {0.87f,0.87f,0.87f,1}, {0.71f,0.02f,0.15f,1} } },
+        { "Fire", 5, { {0.00f,0.00f,0.00f,1}, {0.55f,0.05f,0.02f,1}, {0.93f,0.30f,0.05f,1}, {1.00f,0.80f,0.15f,1}, {1.00f,1.00f,0.90f,1} } },
+        { "Ocean", 5, { {0.01f,0.05f,0.20f,1}, {0.03f,0.25f,0.50f,1}, {0.08f,0.55f,0.70f,1}, {0.45f,0.85f,0.85f,1}, {0.95f,1.00f,1.00f,1} } },
+        { "Ice", 4, { {1.00f,1.00f,1.00f,1}, {0.70f,0.90f,0.98f,1}, {0.25f,0.60f,0.90f,1}, {0.08f,0.18f,0.50f,1} } },
+        { "Aurora", 4, { {0.07f,0.09f,0.25f,1}, {0.48f,0.36f,1.00f,1}, {0.12f,0.78f,0.80f,1}, {0.11f,0.91f,0.66f,1} } },
+        { "Sunset", 5, { {0.12f,0.08f,0.35f,1}, {0.50f,0.12f,0.55f,1}, {0.90f,0.28f,0.40f,1}, {0.99f,0.60f,0.25f,1}, {1.00f,0.92f,0.50f,1} } },
+        { "Terrain", 5, { {0.15f,0.35f,0.75f,1}, {0.20f,0.60f,0.30f,1}, {0.80f,0.75f,0.45f,1}, {0.50f,0.35f,0.25f,1}, {1.00f,1.00f,1.00f,1} } },
+        { "Hue wheel", 7, { {0.95f,0.15f,0.15f,1}, {0.98f,0.90f,0.15f,1}, {0.15f,0.85f,0.25f,1}, {0.15f,0.85f,0.90f,1}, {0.20f,0.30f,0.95f,1}, {0.85f,0.20f,0.90f,1}, {0.95f,0.15f,0.15f,1} } },
         { "Grayscale", 2, { {0.05f,0.05f,0.05f,1}, {1.f,1.f,1.f,1} } },
     };
-    FormRow(contentWidth, "Preset");
-    if (ImGui::BeginCombo("##palette", "Apply...")) {
-        for (const Palette& p : palettes) {
-            if (!ImGui::Selectable(p.name)) continue;
-            ramp.stopCount = p.n;
-            for (int i = 0; i < p.n; i++) ramp.stops[i] = { static_cast<float>(i) / (p.n - 1), p.c[i] };
+    if (Widgets::Dropdown("Gradients")) {
+        const float dw = ImGui::GetContentRegionAvail().x;
+        const float rowH = ImGui::GetFrameHeight() * 0.85f;
+        ImDrawList* dl = ImGui::GetWindowDrawList();
+        for (const Palette& pal : palettes) {
+            ImGui::PushID(pal.name);
+            const ImVec2 a = ImGui::GetCursorScreenPos();
+            const bool clicked = ImGui::InvisibleButton("##pal", ImVec2(dw, rowH));
+            const bool hov = ImGui::IsItemHovered();
+            ColorRamp tmp;
+            tmp.stopCount = pal.n;
+            for (int i = 0; i < pal.n; i++) tmp.stops[i] = { static_cast<float>(i) / (pal.n - 1), pal.c[i] };
+            constexpr int Slices = 48;
+            for (int i = 0; i < Slices; i++) {
+                const float t0 = static_cast<float>(i) / Slices, t1 = static_cast<float>(i + 1) / Slices;
+                const Color c = SampleRamp(tmp, (t0 + t1) * 0.5f);
+                dl->AddRectFilled({ a.x + t0 * dw, a.y }, { a.x + t1 * dw + 1.f, a.y + rowH },
+                                  ImGui::ColorConvertFloat4ToU32({ c.r, c.g, c.b, 1.f }),
+                                  4.f, i == 0 ? ImDrawFlags_RoundCornersLeft : i == Slices - 1 ? ImDrawFlags_RoundCornersRight : ImDrawFlags_RoundCornersNone);
+            }
+            dl->AddRect(a, { a.x + dw, a.y + rowH }, hov ? Theme::U32(Theme::Mint) : Theme::U32(Theme::Border), 4.f, 0, hov ? 2.f : 1.f);
+            const ImVec2 ts = ImGui::CalcTextSize(pal.name);
+            const ImVec2 tp(a.x + 8.f, a.y + (rowH - ts.y) * 0.5f);
+            dl->AddText({ tp.x + 1.f, tp.y + 1.f }, IM_COL32(0, 0, 0, 200), pal.name);
+            dl->AddText(tp, IM_COL32(255, 255, 255, 255), pal.name);
+            if (clicked) {
+                ramp.stopCount = pal.n;
+                for (int i = 0; i < pal.n; i++) ramp.stops[i] = tmp.stops[i];
+            }
+            ImGui::PopID();
         }
-        ImGui::EndCombo();
+        if (Widgets::OutlineButton("Reverse gradient", { dw, 0.f })) {
+            for (int i = 0; i < ramp.stopCount / 2; i++) {
+                const Color c = ramp.stops[i].color;
+                ramp.stops[i].color = ramp.stops[ramp.stopCount - 1 - i].color;
+                ramp.stops[ramp.stopCount - 1 - i].color = c;
+            }
+            if (ramp.stopCount % 2 == 1) {} // middle stop keeps its color
+        }
+        Widgets::EndDropdown();
     }
-    ImGui::Spacing();
 
+    // ---- Fine-tune: stops, range and curve, out of the way until needed.
+    if (Widgets::Dropdown("Fine-tune")) {
     // ---- Stops: color + position. Positions are clamped between neighbors so the list stays
     // sorted while dragging (reordering mid-drag would swap the widget under the cursor).
     if (Widgets::Dropdown("Color stops")) {
@@ -274,23 +407,60 @@ void DrawColorByControls(float contentWidth) {
         Widgets::EndDropdown();
     }
 
-    // ---- Curve: reshapes how values spread across the stops.
+    // ---- Curve: reshapes how values spread across the stops; draw it by hand with Custom.
     if (Widgets::Dropdown("Curve")) {
         const float dw = ImGui::GetContentRegionAvail().x;
-        static const char* curveNames[] = { "Linear", "Gamma", "Logarithmic" };
+        static const char* curveNames[] = { "Linear", "Gamma", "Logarithmic", "Exponential", "Custom" };
         int curveIdx = static_cast<int>(ramp.curve);
         FormRow(dw, "Shape");
-        if (ImGui::Combo("##curve", &curveIdx, curveNames, IM_ARRAYSIZE(curveNames)))
-            ramp.curve = static_cast<ColorCurve>(curveIdx);
+        if (ImGui::Combo("##curve", &curveIdx, curveNames, IM_ARRAYSIZE(curveNames))) {
+            const ColorCurve next = static_cast<ColorCurve>(curveIdx);
+            // Entering Custom starts from the curve that was showing, so nothing jumps.
+            if (next == ColorCurve::Custom && ramp.curve != ColorCurve::Custom)
+                BakeCurve(ramp, [&](float x) { return NormalizeRampValue(ramp, x, 0.f, 1.f); }, 6);
+            ramp.curve = next;
+        }
         if (ramp.curve == ColorCurve::Gamma) {
             FormRow(dw, "Gamma");
             Widgets::Slider("##gamma", &ramp.gamma, 0.1f, 5.f, "%.2f", ImGuiSliderFlags_Logarithmic | ImGuiSliderFlags_AlwaysClamp);
             if (ImGui::IsItemHovered()) ImGui::SetTooltip("< 1 gives low values more of the ramp, > 1 gives high values more");
         } else if (ramp.curve == ColorCurve::Log) {
             ImGui::TextDisabled("Spreads the low end; good for heavy-tailed fields like speed.");
+        } else if (ramp.curve == ColorCurve::Exponential) {
+            FormRow(dw, "Rate");
+            Widgets::Slider("##exprate", &ramp.expRate, -8.f, 8.f, "%.2f", ImGuiSliderFlags_AlwaysClamp);
+            if (ImGui::IsItemHovered()) ImGui::SetTooltip("> 0 keeps low values dark and changes fast near the top; < 0 the reverse");
         }
-        if (ramp.curve != ColorCurve::Linear) DrawCurvePreview(ramp, dw);
+
+        // One-click shapes: each writes editable control points and switches to Custom.
+        ImGui::TextDisabled("Quick shapes");
+        struct Shape { const char* name; float (*f)(float); };
+        static const Shape shapes[] = {
+            { "Linear",   [](float x) { return x; } },
+            { "Ease in",  [](float x) { return x * x * x; } },
+            { "Ease out", [](float x) { const float u = 1.f - x; return 1.f - u * u * u; } },
+            { "S-curve",  [](float x) { return x * x * (3.f - 2.f * x); } },
+            { "Exp",      [](float x) { return std::expm1(4.f * x) / std::expm1(4.f); } },
+            { "Log",      [](float x) { return std::log1p(x * 99.f) / std::log(100.f); } },
+            { "Invert",   [](float x) { return 1.f - x; } },
+            { "Bump",     [](float x) { return 1.f - std::fabs(2.f * x - 1.f); } },
+        };
+        // Buttons fit their labels and wrap onto the next row when the panel runs out of width.
+        float used = 0.f;
+        for (int i = 0; i < IM_ARRAYSIZE(shapes); i++) {
+            const float bw = ImGui::CalcTextSize(shapes[i].name).x + ImGui::GetStyle().FramePadding.x * 2.f + 8.f;
+            if (i > 0) {
+                if (used + ImGui::GetStyle().ItemSpacing.x + bw <= dw) { ImGui::SameLine(); used += ImGui::GetStyle().ItemSpacing.x; }
+                else used = 0.f;
+            }
+            if (Widgets::OutlineButton(shapes[i].name))
+                BakeCurve(ramp, shapes[i].f, std::string(shapes[i].name) == "Bump" ? 5 : 8);
+            used += bw;
+        }
+        DrawCurveEditor(ramp, dw);
         Widgets::EndDropdown();
+    }
+        Widgets::EndDropdown(); // Fine-tune
     }
     ImGui::PopID();
 }
@@ -331,11 +501,6 @@ void DrawBoundarySection(SceneBoundary& b, float contentWidth) {
     FormRow(contentWidth, "Half-height (px, 0 = frac)");
     ImGui::InputFloat("##Half-height (px, 0 = frac)", &b.halfHeightPx);
     Widgets::Switch("Periodic X", &b.periodicX);
-
-    FormRow(contentWidth, "Background color");
-    ImGui::ColorEdit3("##BackgroundColor", &b.backgroundColor.r, ImGuiColorEditFlags_NoInputs);
-    ImGui::SameLine();
-    if (Widgets::OutlineButton("Reset##BackgroundColor")) b.backgroundColor = SceneBoundary{}.backgroundColor;
 }
 
 // ---- Physics sections: the few everyday knobs are always visible, the rest sit in dropdowns.
@@ -520,6 +685,12 @@ void DrawSceneTab() {
     ImGui::PushTextWrapPos(0.f);
 
     Widgets::Caption("SCENE");
+    {
+        char cnt[48];
+        std::snprintf(cnt, sizeof(cnt), "%d particles", SceneParticleCount(menuConfig.scene));
+        ImGui::SameLine(ImGui::GetCursorPosX() + std::max(ImGui::GetContentRegionAvail().x - ImGui::CalcTextSize(cnt).x, 0.f));
+        ImGui::TextDisabled("%s", cnt);
+    }
     BeginCard("##sceneCard");
     DrawSceneCombo(ImGui::GetContentRegionAvail().x);
     ImGui::TextUnformatted(CombinedDescription(menuConfig.sceneIndex).c_str());
@@ -551,11 +722,9 @@ void DrawSceneTab() {
         }
     }
 
-    ImGui::TextDisabled("%d particles  |  real-time limit %d", SceneParticleCount(menuConfig.scene),
-                         menuConfig.scene.realTimeLimitX * menuConfig.scene.realTimeLimitY);
     EndCard();
 
-    // Particle size and base color live here only; the size sets every group's lattice spacing.
+    // Particle size lives here only; the size sets every group's lattice spacing.
     Widgets::Caption("PARTICLES");
     BeginCard("##particleCard");
     auto& pr = menuConfig.scene.particles;
@@ -565,8 +734,6 @@ void DrawSceneTab() {
         FormRow(cw, "Particle radius (px)");
         retune = ImGui::InputFloat("##Circle radius", &pr.circleRadius);
         pr.circleRadius = std::max(pr.circleRadius, 0.5f);
-        SwatchRow("Particle color", "##circlecolor", &pr.circleColor.r, true);
-        ImGui::TextDisabled("Groups can override the color; color areas and patterns paint over it.");
     }
     EndCard();
     ImGui::Spacing();
@@ -662,9 +829,34 @@ void DrawPhysicsTab() {
 // before a run, including for batch renders.
 void DrawColorTab() {
     ImGui::PushTextWrapPos(0.f);
-    Widgets::SectionTitle("Color by", "Recolors every particle by a simulation field instead of its scene color.");
+    Widgets::SectionTitle("Dynamic color", "Recolors every particle by a simulation field. With Off, particles are white unless painted in the Paint tab.");
     BeginCard("##colorCard");
     DrawColorByControls(ImGui::GetContentRegionAvail().x);
+    if (colorMode == ColorMode::Off)
+        ImGui::TextDisabled("Particles are white. Pick a field above, or paint areas in the Paint tab.");
+    else if (appState == AppState::Menu)
+        ImGui::TextDisabled("Dynamic coloring overrides painted areas while a run is showing.");
+    EndCard();
+    ImGui::Spacing();
+
+    // Behind everything in the view and in recordings; editable live as well as in setup.
+    Widgets::Caption("BACKGROUND");
+    {
+        // Right edge: a red reset-to-slate icon, then the help marker.
+        const float s = ImGui::GetFrameHeight() * 0.8f;
+        const float sp = ImGui::GetStyle().ItemSpacing.x;
+        SceneBoundary& b = (appState == AppState::Menu ? menuConfig.scene : ActiveScene).boundary;
+        ImGui::SameLine(ImGui::GetCursorPosX() + std::max(ImGui::GetContentRegionAvail().x - s * 2.f - sp, 0.f));
+        if (Widgets::IconButton("##resetBg", Widgets::Icon::Restart, false, Widgets::Tint::Coral, s))
+            b.backgroundColor = SceneBoundary{}.backgroundColor;
+        ImGui::SetItemTooltip("Reset to slate");
+        ImGui::SameLine();
+        Widgets::HelpMarker("Behind everything in the view and in recordings; editable live as well as in setup. "
+                            "The red arrow resets it to slate.");
+    }
+    BeginCard("##bgCard");
+    SceneBoundary& bnd = (appState == AppState::Menu ? menuConfig.scene : ActiveScene).boundary;
+    SwatchRow("Background color", "##BackgroundColor", &bnd.backgroundColor.r, false);
     EndCard();
     ImGui::PopTextWrapPos();
 }
@@ -734,7 +926,7 @@ void DrawOutputTab() {
                 ImGui::TextDisabled("Computes and saves the video directly at FPS/Length above, taking\n"
                                     "however long that takes to compute instead of that many real\n"
                                     "seconds. Cancel (or Space) stops it early.");
-            ImGui::TextDisabled("Saved to recordings/<generated name>.mp4 (requires ffmpeg on PATH)");
+            ImGui::TextDisabled("Saved to recordings/<generated name>.mp4 (needs ffmpeg: bundled in releases, otherwise on PATH)");
             Widgets::EndDropdown();
         }
     }
@@ -1179,6 +1371,14 @@ void DrawUi() {
         selectedGroup = -1;
         lastState = appState;
         lastScene = menuConfig.sceneIndex;
+    }
+
+    // Particles start white; color comes only from painted areas/patterns or dynamic coloring.
+    {
+        Scene& ms = menuConfig.scene;
+        ms.particles.circleColor = { 1.f, 1.f, 1.f, 1.f };
+        ms.colorPattern.kind = ColorPatternKind::None; // patterns were dropped from the UI
+        for (SceneGroup& g : ms.groups) g.customColor = false;
     }
 
     if (Workspace::BeginTopBar()) DrawTopBarContents();

@@ -20,8 +20,11 @@
 #include "util/Profiler.h"
 #include "util/RunNaming.h"
 #include "Config.h"
+#include "util/AppDir.h"
 #include <imgui.h>
 #include <algorithm>
+#include <initializer_list>
+#include <iterator>
 #include <array>
 #include <cctype>
 #include <cfloat>
@@ -48,16 +51,9 @@ void Update(float dt);
 
 std::vector<Object> objects;
 
-// Directory of the running executable, so output files land next to it regardless of the working directory.
-std::filesystem::path ExecutableDir() {
-#ifdef _WIN32
-    char path[MAX_PATH];
-    DWORD len = GetModuleFileNameA(nullptr, path, MAX_PATH);
-    if (len > 0 && len < MAX_PATH)
-        return std::filesystem::path(path, path + len).parent_path();
-#endif
-    return std::filesystem::current_path();
-}
+// Where output files (presets, recordings, data) go: the executable's folder, or next to the
+// .AppImage when running from one. Independent of the working directory.
+std::filesystem::path ExecutableDir() { return AppDir(); }
 
 // Bins particles by y-position across the channel height and writes each bin's average x-velocity
 // to a CSV next to the executable. Overwritten on every call, so it always holds a recent snapshot.
@@ -142,22 +138,48 @@ ProfileLogger profileLogger;
 double simTime = 0.0;
 
 
-const char* ColorModeNames[] = { "Off (scene color)", "Speed", "Pressure", "Density" };
+const char* ColorModeNames[ColorModeCount] = { "Off", "Speed", "Pressure", "Density", "Compression", "Kinetic energy",
+                                               "Speed vs. flow", "Acceleration", "Direction (angle)", "Height",
+                                               "Distance from center", "Rotation (swirl)", "Radial velocity" };
+Vec2 colorMeanVel(0.f, 0.f);
 
 ColorMode colorMode = ColorMode::Off;
-// Indexed by ColorMode; entry 0 (Off) is unused.
-static ColorRamp TwoStopRamp(Color low, Color high) {
+
+// Evenly spaced stops through the given colors.
+static ColorRamp MakeRamp(std::initializer_list<Color> colors) {
     ColorRamp r;
-    r.stops[0] = { 0.f, low };
-    r.stops[1] = { 1.f, high };
-    r.stopCount = 2;
+    const int n = std::min(static_cast<int>(colors.size()), MaxColorStops);
+    int i = 0;
+    for (const Color& c : colors) {
+        if (i >= n) break;
+        r.stops[i] = { n > 1 ? static_cast<float>(i) / (n - 1) : 0.f, c };
+        i++;
+    }
+    r.stopCount = std::max(n, 2);
     return r;
 }
-ColorRamp colorRamps[] = {
+static ColorRamp FixedRange(ColorRamp r, float lo, float hi) {
+    r.rangeMode = ColorRangeMode::Fixed;
+    r.fixedMin = lo; r.fixedMax = hi;
+    return r;
+}
+// Indexed by ColorMode; entry 0 (Off) is unused.
+ColorRamp colorRamps[ColorModeCount] = {
     {},
-    TwoStopRamp({0.15f, 0.25f, 0.95f, 1.f}, {0.95f, 0.15f, 0.10f, 1.f}), // Speed:    blue   -> red
-    TwoStopRamp({0.05f, 0.55f, 0.15f, 1.f}, {1.00f, 0.90f, 0.10f, 1.f}), // Pressure: green  -> yellow
-    TwoStopRamp({0.55f, 0.05f, 0.65f, 1.f}, {1.00f, 0.55f, 0.05f, 1.f}), // Density:  purple -> orange
+    MakeRamp({ {0.15f, 0.25f, 0.95f, 1.f}, {0.95f, 0.15f, 0.10f, 1.f} }),                       // Speed:    blue   -> red
+    MakeRamp({ {0.05f, 0.55f, 0.15f, 1.f}, {1.00f, 0.90f, 0.10f, 1.f} }),                       // Pressure: green  -> yellow
+    MakeRamp({ {0.55f, 0.05f, 0.65f, 1.f}, {1.00f, 0.55f, 0.05f, 1.f} }),                       // Density:  purple -> orange
+    MakeRamp({ {0.10f, 0.25f, 0.70f, 1.f}, {0.80f, 0.85f, 0.90f, 1.f}, {0.95f, 0.45f, 0.10f, 1.f} }),     // Compression
+    MakeRamp({ {0.00f, 0.00f, 0.02f, 1.f}, {0.34f, 0.06f, 0.43f, 1.f}, {0.73f, 0.21f, 0.33f, 1.f}, {0.98f, 0.55f, 0.04f, 1.f}, {0.99f, 1.00f, 0.64f, 1.f} }), // Kinetic energy: inferno
+    MakeRamp({ {0.07f, 0.09f, 0.16f, 1.f}, {0.12f, 0.78f, 0.80f, 1.f}, {1.00f, 0.90f, 0.40f, 1.f} }),     // Speed vs. flow
+    MakeRamp({ {0.07f, 0.09f, 0.16f, 1.f}, {0.48f, 0.36f, 1.00f, 1.f}, {0.12f, 0.78f, 0.80f, 1.f}, {0.11f, 0.91f, 0.66f, 1.f} }), // Acceleration: aurora
+    FixedRange(MakeRamp({ {0.95f, 0.15f, 0.15f, 1.f}, {0.98f, 0.90f, 0.15f, 1.f}, {0.15f, 0.85f, 0.25f, 1.f},
+                          {0.15f, 0.85f, 0.90f, 1.f}, {0.20f, 0.30f, 0.95f, 1.f}, {0.85f, 0.20f, 0.90f, 1.f},
+                          {0.95f, 0.15f, 0.15f, 1.f} }), -3.14159265f, 3.14159265f),           // Direction: hue wheel
+    MakeRamp({ {0.12f, 0.78f, 0.80f, 1.f}, {0.11f, 0.91f, 0.66f, 1.f}, {1.00f, 0.90f, 0.40f, 1.f} }),     // Height
+    MakeRamp({ {0.48f, 0.36f, 1.00f, 1.f}, {0.65f, 0.55f, 0.98f, 1.f}, {1.00f, 0.55f, 0.65f, 1.f} }),     // Distance
+    MakeRamp({ {0.23f, 0.30f, 0.75f, 1.f}, {0.87f, 0.87f, 0.87f, 1.f}, {0.71f, 0.02f, 0.15f, 1.f} }), // Rotation: cool-warm = clockwise / counter-clockwise
+    MakeRamp({ {0.23f, 0.30f, 0.75f, 1.f}, {0.87f, 0.87f, 0.87f, 1.f}, {0.71f, 0.02f, 0.15f, 1.f} }), // Radial: cool-warm = inward / outward
 };
 
 void SortRampStops(ColorRamp& ramp) {
@@ -213,6 +235,17 @@ void ResolveRampRange(ColorRamp& ramp, std::vector<float>& values, float& lo, fl
     }
     ramp.lastLo = lo;
     ramp.lastHi = hi;
+
+    // Value distribution across the resolved range, for the curve editor's backdrop.
+    std::fill(std::begin(ramp.hist), std::end(ramp.hist), 0.f);
+    if (!values.empty() && hi != lo) {
+        float peak = 0.f;
+        for (float v : values) {
+            const float t = std::clamp((v - lo) / (hi - lo), 0.f, 0.9999f);
+            peak = std::max(peak, ++ramp.hist[static_cast<int>(t * HistBins)]);
+        }
+        if (peak > 0.f) for (float& h : ramp.hist) h /= peak;
+    }
 }
 
 float NormalizeRampValue(const ColorRamp& ramp, float v, float lo, float hi) {
@@ -223,8 +256,36 @@ float NormalizeRampValue(const ColorRamp& ramp, float v, float lo, float hi) {
         case ColorCurve::Linear: break;
         case ColorCurve::Gamma:  t = std::pow(t, std::max(ramp.gamma, 0.01f)); break;
         case ColorCurve::Log:    t = std::log1p(t * 99.f) / std::log(100.f); break; // 2 decades across the range
+        case ColorCurve::Exponential:
+            if (std::fabs(ramp.expRate) > 1e-3f) t = std::expm1(ramp.expRate * t) / std::expm1(ramp.expRate);
+            break;
+        case ColorCurve::Custom: t = EvalCustomCurve(ramp, t); break;
     }
     return t;
+}
+
+float EvalCustomCurve(const ColorRamp& ramp, float x) {
+    const int n = ramp.curveCount;
+    const CurvePoint* p = ramp.curvePts;
+    if (n < 2) return std::clamp(x, 0.f, 1.f);
+    if (x <= p[0].x) return std::clamp(p[0].y, 0.f, 1.f);
+    if (x >= p[n - 1].x) return std::clamp(p[n - 1].y, 0.f, 1.f);
+    int k = 0;
+    while (k + 2 < n && x > p[k + 1].x) k++;
+    // Fritsch-Carlson monotone slopes at the segment's ends: smooth, with no overshoot between points.
+    auto secant = [&](int i) { const float dx = p[i + 1].x - p[i].x; return dx > 1e-6f ? (p[i + 1].y - p[i].y) / dx : 0.f; };
+    auto slope = [&](int i) {
+        if (i == 0) return secant(0);
+        if (i == n - 1) return secant(n - 2);
+        const float a = secant(i - 1), b = secant(i);
+        return a * b <= 0.f ? 0.f : 2.f * a * b / (a + b);
+    };
+    const float dx = p[k + 1].x - p[k].x;
+    if (dx <= 1e-6f) return std::clamp(p[k + 1].y, 0.f, 1.f);
+    const float t = (x - p[k].x) / dx, t2 = t * t, t3 = t2 * t;
+    const float y = (2 * t3 - 3 * t2 + 1) * p[k].y + (t3 - 2 * t2 + t) * dx * slope(k) +
+                    (-2 * t3 + 3 * t2) * p[k + 1].y + (t3 - t2) * dx * slope(k + 1);
+    return std::clamp(y, 0.f, 1.f);
 }
 
 float FieldValue(const Object& o, ColorMode mode) {
@@ -232,6 +293,21 @@ float FieldValue(const Object& o, ColorMode mode) {
         case ColorMode::Speed:    return magnitude(o.vel);
         case ColorMode::Pressure: return o.pressure;
         case ColorMode::Density:  return o.density;
+        case ColorMode::Compression:   { const float t = ActiveScene.particles.targetDensity; return t > 0.f ? o.density / t : 0.f; }
+        case ColorMode::KineticEnergy: return 0.5f * dot(o.vel, o.vel);
+        case ColorMode::SpeedVsFlow:   return magnitude(o.vel - colorMeanVel);
+        case ColorMode::Acceleration:  return magnitude(o.acc);
+        case ColorMode::Direction:     return std::atan2(o.vel.y, o.vel.x);
+        case ColorMode::Height:        return o.pos.y;
+        case ColorMode::Distance:      return magnitude(o.pos);
+        case ColorMode::Rotation: {
+            const float r2 = dot(o.pos, o.pos);
+            return r2 > 1e-4f ? (o.pos.x * o.vel.y - o.pos.y * o.vel.x) / r2 : 0.f;
+        }
+        case ColorMode::Radial: {
+            const float r = magnitude(o.pos);
+            return r > 1e-2f ? dot(o.pos, o.vel) / r : 0.f;
+        }
         default:                  return 0.f;
     }
 }

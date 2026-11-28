@@ -260,3 +260,7 @@ source/cmake-build-debug/
 
 # AI Assistant Context Configurations
 .claude/
+
+# Release packaging output
+source/dist/
+source/build-release/

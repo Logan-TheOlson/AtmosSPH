@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=Stjarna
+Comment=2D SPH fluid simulation
+Exec=Stjarna
+Icon=stjarna
+Categories=Science;Education;
+Terminal=false

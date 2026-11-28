@@ -233,57 +233,6 @@ void RemoveEventAt(std::vector<SceneEvent>& events, int index) {
     selectedEvent = -1;
 }
 
-// Result of the async "Browse..." dialog; SDL may call back on another thread, so it is handed
-// over through a mutex.
-std::mutex  pickedImageMutex;
-std::string pickedImagePath;
-
-void SDLCALL OnImagePicked(void*, const char* const* files, int) {
-    if (files && files[0]) {
-        std::lock_guard<std::mutex> lock(pickedImageMutex);
-        pickedImagePath = files[0];
-    }
-}
-
-void DrawColorPatternSection(SceneColorPattern& p, float w) {
-    {
-        std::lock_guard<std::mutex> lock(pickedImageMutex);
-        if (!pickedImagePath.empty()) {
-            p.imagePath = pickedImagePath;
-            p.kind      = ColorPatternKind::Image;
-            pickedImagePath.clear();
-        }
-    }
-
-    static const char* KindNames[] = { "None", "Vertical stripes", "Horizontal stripes", "Checkerboard",
-                                       "Rings", "Gradient (left to right)", "Image" };
-    int kind = static_cast<int>(p.kind);
-    FormRow(w, "Pattern");
-    if (ImGui::Combo("##patternKind", &kind, KindNames, IM_ARRAYSIZE(KindNames)))
-        p.kind = static_cast<ColorPatternKind>(kind);
-    if (p.kind == ColorPatternKind::None) return;
-
-    if (p.kind != ColorPatternKind::Image) {
-        ColorRow("Color A", "##patternA", p.colorA);
-        ColorRow("Color B", "##patternB", p.colorB);
-    }
-    if (p.kind != ColorPatternKind::Gradient && p.kind != ColorPatternKind::Image) {
-        FormRow(w, "Cell size (px)");
-        ImGui::InputFloat("##patternCell", &p.cellSize);
-        p.cellSize = std::max(p.cellSize, 4.f);
-    } else if (p.kind == ColorPatternKind::Image) {
-        char buf[512];
-        std::snprintf(buf, sizeof(buf), "%s", p.imagePath.c_str());
-        FormRow(w, "Image file");
-        if (ImGui::InputText("##patternImage", buf, sizeof(buf))) p.imagePath = buf;
-        if (Widgets::OutlineButton("Browse...")) {
-            static const SDL_DialogFileFilter filters[] = { { "Images (PNG, BMP)", "png;bmp" } };
-            SDL_ShowOpenFileDialog(OnImagePicked, nullptr, nullptr, filters, 1, nullptr, false);
-        }
-        ImGui::TextDisabled("%s", PatternImageStatus(p).c_str());
-    }
-}
-
 void DrawEventsContent() {
     const bool locked = appState == AppState::Rendering;
     const bool live   = appState != AppState::Menu;
@@ -361,17 +310,13 @@ void DrawColorRegionsPanel() {
     if (selectedRegion >= static_cast<int>(regions.size())) selectedRegion = -1;
     const float w = ImGui::GetContentRegionAvail().x;
 
-    Widgets::SectionTitle("Persistent color",
+    Widgets::SectionTitle("Paint",
         "Drag in the view to draw an area. Drag an area to move it, its handles to resize it (hold "
         "Alt to resize from the center). Del removes the selected area. Particles spawned inside keep "
-        "its color for the whole run. The base color is set in the Scene tab and per group; the "
-        "pattern and areas only paint over it.");
+        "its color for the whole run. Particles are white by default; areas paint "
+        "over that, and dynamic coloring (Color section) overrides them.");
 
-    // The base color is set in the Scene tab and per group; this panel only paints over it.
-    DrawColorPatternSection(menuConfig.scene.colorPattern, w);
-    ImGui::Spacing();
-
-    if (Widgets::PrimaryButton("+ New area at center", ImVec2(w, 0.f))) {
+        if (Widgets::PrimaryButton("+ New area at center", ImVec2(w, 0.f))) {
         SceneColorRegion r = placeRegionTemplate;
         r.cx = 0.f; r.cy = 0.f;
         regions.push_back(r);
@@ -381,7 +326,7 @@ void DrawColorRegionsPanel() {
     if (Widgets::Dropdown("Blending")) {
         Scene& bs = menuConfig.scene;
         Widgets::Switch("Blend colors", &bs.blendColorRegions);
-        if (ImGui::IsItemHovered()) ImGui::SetTooltip("Gradient between areas' colors (and between pattern cells) instead of hard edges");
+        if (ImGui::IsItemHovered()) ImGui::SetTooltip("Gradient between areas' colors instead of hard edges");
         if (bs.blendColorRegions) {
             const float bw = ImGui::GetContentRegionAvail().x;
             FormRow(bw, "Blend strength");
@@ -595,9 +540,6 @@ void DrawGroupsPanel() {
             count = GroupParticleCount(g, spacing);
         }
         ImGui::TextDisabled("spacing %.1f px  |  particle radius %.1f px", spacing, circleR);
-        Widgets::Switch("Own color", &g.customColor);
-        if (g.customColor) ColorRow("Group color", "##groupColor", g.color);
-        else               ImGui::TextDisabled("Uses the scene particle color.");
         ImGui::Spacing();
         const int act = DuplicateDeleteRow();
         if (act == 1) {
@@ -634,7 +576,7 @@ void DrawRightPanel() {
     if (Workspace::BeginPanel(Workspace::Side::Right, "##RightPanel")) {
         if (!menu) rightTab = RightTab::Events;
         if (menu) {
-            static const char* labels[] = { "Groups", "Solids", "Colors", "Events" };
+            static const char* labels[] = { "Groups", "Solids", "Paint", "Events" };
             int sel = static_cast<int>(rightTab);
             if (Widgets::Segmented("##rightTabs", labels, 4, &sel, -1.f)) rightTab = static_cast<RightTab>(sel);
             ImGui::Spacing();
@@ -644,7 +586,16 @@ void DrawRightPanel() {
         switch (rightTab) {
             case RightTab::Groups:    groupsTabActive    = menu; DrawGroupsPanel();       break;
             case RightTab::Obstacles: obstaclesTabActive = menu; DrawObstaclesPanel();    break;
-            case RightTab::Colors:    colorsTabActive    = menu; DrawColorRegionsPanel(); break;
+            case RightTab::Colors: {
+                // Painted areas are locked while dynamic coloring overrides them.
+                const bool locked = colorMode != ColorMode::Off;
+                colorsTabActive = menu && !locked;
+                if (locked) ImGui::TextColored(Theme::Amber, "Locked: dynamic coloring is on (set Color by to Off to paint).");
+                ImGui::BeginDisabled(locked);
+                DrawColorRegionsPanel();
+                ImGui::EndDisabled();
+                break;
+            }
             case RightTab::Events:    DrawEventsContent();                                break;
         }
         ImGui::PopTextWrapPos();
@@ -858,12 +809,6 @@ void DrawSimOverlay(const Workspace::Frame& frame) {
             }
         }
 
-        const int count = SceneParticleCount(s);
-        char buf[96];
-        std::snprintf(buf, sizeof(buf), s.obstacles.empty() ? "%d particles" : "up to %d particles", count);
-        if (count > PreviewParticleCap)
-            std::snprintf(buf + std::strlen(buf), sizeof(buf) - std::strlen(buf), "  (preview shows %d)", PreviewParticleCap);
-        dl->AddText(ImVec2(a.x + 14.f, a.y + 10.f), Theme::U32(Theme::TextDim), buf);
         dl->PopClipRect();
     }
 

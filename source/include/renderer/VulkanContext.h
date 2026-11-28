@@ -168,7 +168,7 @@ private:
     std::vector<RectData>   rects;
 
     SceneViewport   sceneViewport_{};
-    Color           clearColor_{ 0.114f, 0.133f, 0.173f, 1.f }; // Theme::Canvas
+    Color           clearColor_{ 0.20f, 0.22f, 0.27f, 1.f }; // slate, the scene default
     float           simW_{ 0.f }, simH_{ 0.f };
 
     // The rect the live scene pass draws into, or null for the whole swapchain.

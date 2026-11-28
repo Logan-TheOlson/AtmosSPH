@@ -378,6 +378,7 @@ bool Switch(const char* label, bool* value) {
     ImGui::SetCursorPos(ImVec2(startX + avail - toggleW, startY + std::max(0.f, (frameH - toggleH) * 0.5f)));
     changed |= Toggle("##toggle", value);
     ImGui::SetCursorPosY(std::max(endY, ImGui::GetCursorPosY()));
+    ImGui::Dummy(ImVec2(0.f, 0.f)); // commits the cursor move so the parent window grows correctly
     ImGui::PopID();
     return changed;
 }

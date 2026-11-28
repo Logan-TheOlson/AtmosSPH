@@ -1,4 +1,5 @@
-﻿#include "renderer/App.h"
+﻿#include "util/AppDir.h"
+#include "renderer/App.h"
 #include "util/Filename.h"
 #include <SDL3/SDL.h>
 #include <filesystem>
@@ -21,8 +22,7 @@ bool App::StartRecording(const std::string& title, int fps, float lengthSeconds,
         return false;
     }
 
-    const char* base = SDL_GetBasePath();
-    std::filesystem::path dir = std::filesystem::path(base ? base : "") / "recordings";
+    std::filesystem::path dir = AppDir() / "recordings";
     std::error_code ec;
     std::filesystem::create_directories(dir, ec);
     if (ec) {
