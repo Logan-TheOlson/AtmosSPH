@@ -10,17 +10,17 @@ BUILD="$SRC/build-release"
 OUT="$SRC/dist"
 mkdir -p "$OUT"
 
-cmake -S "$SRC" -B "$BUILD" -DCMAKE_BUILD_TYPE=Release -DSTJARNA_STATIC=ON -DSTJARNA_PORTABLE=ON
+cmake -S "$SRC" -B "$BUILD" -DCMAKE_BUILD_TYPE=Release -DNEBULARIS_STATIC=ON -DNEBULARIS_PORTABLE=ON
 cmake --build "$BUILD" -j"$(nproc)"
 
 STAGE="$(mktemp -d)"
-APPDIR="$STAGE/Stjarna.AppDir"
+APPDIR="$STAGE/Nebularis.AppDir"
 mkdir -p "$APPDIR/usr/bin"
-cp "$BUILD/bin/Stjarna" "$APPDIR/usr/bin/"
-strip "$APPDIR/usr/bin/Stjarna" || true
-cp "$SRC/packaging/stjarna.desktop" "$APPDIR/"
-cp "$SRC/packaging/stjarna.png" "$APPDIR/"
-ln -s usr/bin/Stjarna "$APPDIR/AppRun"
+cp "$BUILD/bin/Nebularis" "$APPDIR/usr/bin/"
+strip "$APPDIR/usr/bin/Nebularis" || true
+cp "$SRC/packaging/nebularis.desktop" "$APPDIR/"
+cp "$SRC/packaging/nebularis.png" "$APPDIR/"
+ln -s usr/bin/Nebularis "$APPDIR/AppRun"
 
 if [ -z "${SKIP_FFMPEG:-}" ]; then
     curl -L --fail -o "$STAGE/ffmpeg.tar.xz" https://github.com/BtbN/FFmpeg-Builds/releases/download/latest/ffmpeg-master-latest-linux64-gpl.tar.xz
@@ -34,14 +34,14 @@ if [ ! -x "$STAGE/appimagetool" ]; then
     curl -L --fail -o "$STAGE/appimagetool" https://github.com/AppImage/appimagetool/releases/download/continuous/appimagetool-x86_64.AppImage
     chmod +x "$STAGE/appimagetool"
 fi
-ARCH=x86_64 "$STAGE/appimagetool" --appimage-extract-and-run "$APPDIR" "$OUT/Stjarna-$VERSION-x86_64.AppImage"
+ARCH=x86_64 "$STAGE/appimagetool" --appimage-extract-and-run "$APPDIR" "$OUT/Nebularis-$VERSION-x86_64.AppImage"
 
 # Plain archive for people who prefer a folder (same files, no FUSE needed).
-TAR="$STAGE/Stjarna-$VERSION-linux-x86_64"
+TAR="$STAGE/Nebularis-$VERSION-linux-x86_64"
 mkdir -p "$TAR"
 cp "$APPDIR/usr/bin/"* "$TAR/"
 [ -f "$APPDIR/FFMPEG-LICENSE-GPL.txt" ] && cp "$APPDIR/FFMPEG-LICENSE-GPL.txt" "$TAR/"
-tar -czf "$OUT/Stjarna-$VERSION-linux-x86_64.tar.gz" -C "$STAGE" "Stjarna-$VERSION-linux-x86_64"
+tar -czf "$OUT/Nebularis-$VERSION-linux-x86_64.tar.gz" -C "$STAGE" "Nebularis-$VERSION-linux-x86_64"
 rm -rf "$STAGE"
 echo "Done: $OUT"
 ls -lh "$OUT"

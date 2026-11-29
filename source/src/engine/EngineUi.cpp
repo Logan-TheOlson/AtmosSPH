@@ -1185,7 +1185,7 @@ void DrawLeftPanel() {
 
 // Wordmark with a teal -> violet gradient.
 static void DrawWordmark() {
-    const char* name = "STJARNA";
+    const char* name = "NEBULARIS";
     const ImVec2 ts = ImGui::CalcTextSize(name);
     const float h = ImGui::GetFrameHeight();
     const ImVec2 p = ImGui::GetCursorScreenPos();

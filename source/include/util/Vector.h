@@ -1,5 +1,5 @@
-#ifndef STJARNA_VECTOR_H
-#define STJARNA_VECTOR_H
+#ifndef NEBULARIS_VECTOR_H
+#define NEBULARIS_VECTOR_H
 
 #include <cmath>
 
@@ -27,4 +27,4 @@ float magnitude(const Vec2& a);
 
 inline float dot(const Vec2& a, const Vec2& b) { return a.x * b.x + a.y * b.y; }
 
-#endif //STJARNA_VECTOR_H
+#endif //NEBULARIS_VECTOR_H

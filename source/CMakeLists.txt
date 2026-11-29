@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.20 FATAL_ERROR)
-set(NAME Stjarna)
+set(NAME Nebularis)
 project(${NAME})
 
 # Single-config generators (Makefiles/Ninja) default to an unoptimized build; make Release the default.
@@ -7,8 +7,8 @@ if (NOT CMAKE_BUILD_TYPE AND NOT CMAKE_CONFIGURATION_TYPES)
     set(CMAKE_BUILD_TYPE Release CACHE STRING "Build type" FORCE)
 endif()
 
-option(STJARNA_STATIC   "Link SDL3 and the C++ runtime statically: a self-contained release build" OFF)
-option(STJARNA_PORTABLE "Target a baseline x86-64 CPU instead of -march=native (for builds you share)" OFF)
+option(NEBULARIS_STATIC   "Link SDL3 and the C++ runtime statically: a self-contained release build" OFF)
+option(NEBULARIS_PORTABLE "Target a baseline x86-64 CPU instead of -march=native (for builds you share)" OFF)
 
 include(FetchContent)
 FetchContent_Declare(imgui
@@ -40,7 +40,7 @@ endif()
 find_package(Vulkan REQUIRED)
 
 # Clean, Cross-Platform discovery for SDL3
-if (STJARNA_STATIC)
+if (NEBULARIS_STATIC)
     # Build SDL3 from source as a static library so the executable needs no SDL3 install/DLL.
     set(SDL_SHARED OFF CACHE BOOL "" FORCE)
     set(SDL_STATIC ON  CACHE BOOL "" FORCE)
@@ -187,7 +187,7 @@ add_executable(${NAME}
         src/physics/Quadtree.cpp
         src/physics/Gravity.cpp
         resource.rc
-        Stjarna.manifest
+        Nebularis.manifest
 )
 
 target_include_directories(${NAME} PRIVATE include)
@@ -199,7 +199,7 @@ set_target_properties(${NAME} PROPERTIES DEBUGGER_WORKING_DIRECTORY ${CMAKE_CURR
 target_compile_features(${NAME} PRIVATE cxx_std_20)
 
 if (CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
-    if (STJARNA_PORTABLE)
+    if (NEBULARIS_PORTABLE)
         target_compile_options(${NAME} PRIVATE $<$<CONFIG:Release>:-O3 -march=x86-64-v2 -mtune=generic>)
     else()
         target_compile_options(${NAME} PRIVATE $<$<CONFIG:Release>:-O3 -march=native>)
@@ -212,7 +212,7 @@ add_dependencies(${NAME} Shaders)
 
 if (MINGW)
     target_link_options(${NAME} PRIVATE -static-libgcc -static-libstdc++ -mwindows)
-    if (STJARNA_STATIC)
+    if (NEBULARIS_STATIC)
         target_link_options(${NAME} PRIVATE -static)  # winpthread etc. linked in: no extra DLLs
     else()
         get_filename_component(MINGW_BIN_DIR "${CMAKE_CXX_COMPILER}" DIRECTORY)
@@ -222,12 +222,12 @@ if (MINGW)
                 VERBATIM
         )
     endif()
-elseif (STJARNA_STATIC AND UNIX AND NOT APPLE)
+elseif (NEBULARIS_STATIC AND UNIX AND NOT APPLE)
     target_link_options(${NAME} PRIVATE -static-libgcc -static-libstdc++)
 endif ()
 
 # Fixed: Wrapped inside an if(WIN32) block so it won't crash Linux builds
-if (WIN32 AND NOT STJARNA_STATIC)
+if (WIN32 AND NOT NEBULARIS_STATIC)
     add_custom_command(TARGET ${NAME} POST_BUILD
             COMMAND ${CMAKE_COMMAND} -E copy_if_different
             "${SDL3_ROOT}/bin/SDL3.dll" "$<TARGET_FILE_DIR:${NAME}>"

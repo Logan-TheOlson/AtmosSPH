@@ -2,8 +2,8 @@
 <project version="4">
   <component name="ProjectModuleManager">
     <modules>
-      <module fileurl="file://$PROJECT_DIR$/.idea/Stjarna.iml" filepath="$PROJECT_DIR$/.idea/Stjarna.iml" />
-      <module fileurl="file://$PROJECT_DIR$/.idea/Stjarna3D.iml" filepath="$PROJECT_DIR$/.idea/Stjarna3D.iml" />
+      <module fileurl="file://$PROJECT_DIR$/.idea/Nebularis.iml" filepath="$PROJECT_DIR$/.idea/Nebularis.iml" />
+      <module fileurl="file://$PROJECT_DIR$/.idea/Nebularis3D.iml" filepath="$PROJECT_DIR$/.idea/Nebularis3D.iml" />
     </modules>
   </component>
 </project>

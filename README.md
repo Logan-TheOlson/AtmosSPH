@@ -1,4 +1,4 @@
-# Stjarna (AtmosSPH)
+# Nebularis
 
 A real-time 2D SPH fluid simulation with a glass-style UI: set up scenes, color particles dynamically,
 and record videos or CSV data.
@@ -10,9 +10,9 @@ Grab the latest build from the **Releases** page. Everything is inside one file;
 
 | Platform | File | How to run |
 |---|---|---|
-| Windows | `Stjarna-<version>-windows-setup.exe` | Run the installer, or unzip `…-windows-x86_64.zip` and double-click `Stjarna.exe` |
-| Linux | `Stjarna-<version>-x86_64.AppImage` | `chmod +x` it, then double-click or run it |
-| Linux (folder) | `Stjarna-<version>-linux-x86_64.tar.gz` | Extract and run `./Stjarna` |
+| Windows | `Nebularis-<version>-windows-setup.exe` | Run the installer, or unzip `…-windows-x86_64.zip` and double-click `Nebularis.exe` |
+| Linux | `Nebularis-<version>-x86_64.AppImage` | `chmod +x` it, then double-click or run it |
+| Linux (folder) | `Nebularis-<version>-linux-x86_64.tar.gz` | Extract and run `./Nebularis` |
 
 Video recording uses the `ffmpeg` bundled next to the app (falling back to one on your PATH).
 Presets, `recordings/` and `data/` are saved next to the executable (next to the `.AppImage` file on Linux).
@@ -28,8 +28,8 @@ cmake --build build
 
 Options:
 
-- `-DSTJARNA_STATIC=ON` builds SDL3 from source and links it and the C++ runtime statically (a self-contained exe).
-- `-DSTJARNA_PORTABLE=ON` targets a baseline x86-64 CPU instead of `-march=native`, so the binary runs on other machines.
+- `-DNEBULARIS_STATIC=ON` builds SDL3 from source and links it and the C++ runtime statically (a self-contained exe).
+- `-DNEBULARIS_PORTABLE=ON` targets a baseline x86-64 CPU instead of `-march=native`, so the binary runs on other machines.
 
 Shaders and the UI font are compiled into the executable, so the binary has no files to keep next to it.
 

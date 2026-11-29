@@ -1,8 +1,8 @@
 [Desktop Entry]
 Type=Application
-Name=Stjarna
+Name=Nebularis
 Comment=2D SPH fluid simulation
-Exec=Stjarna
-Icon=stjarna
+Exec=Nebularis
+Icon=nebularis
 Categories=Science;Education;
 Terminal=false

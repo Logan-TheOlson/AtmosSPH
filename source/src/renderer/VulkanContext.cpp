@@ -49,7 +49,7 @@ bool VulkanContext::Init(SDL_Window* window) {
     volkInitialize();
 
     // Instance
-    VkApplicationInfo appInfo{ .sType = VK_STRUCTURE_TYPE_APPLICATION_INFO, .pApplicationName = "Stjarna", .apiVersion = VK_API_VERSION_1_3 };
+    VkApplicationInfo appInfo{ .sType = VK_STRUCTURE_TYPE_APPLICATION_INFO, .pApplicationName = "Nebularis", .apiVersion = VK_API_VERSION_1_3 };
     uint32_t extCount = 0;
     const char* const* exts = SDL_Vulkan_GetInstanceExtensions(&extCount);
     VkInstanceCreateInfo instanceCI{ .sType = VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO, .pApplicationInfo = &appInfo, .enabledExtensionCount = extCount, .ppEnabledExtensionNames = exts };
