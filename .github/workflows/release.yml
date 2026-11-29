@@ -20,12 +20,8 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y ninja-build libx11-dev libxext-dev libxcursor-dev libxi-dev libxrandr-dev \
             libxss-dev libxfixes-dev libxkbcommon-dev libwayland-dev wayland-protocols libdrm-dev libgbm-dev \
-            libegl1-mesa-dev libgl1-mesa-dev libudev-dev libasound2-dev libpulse-dev libdbus-1-dev libdecor-0-dev
-      - uses: humbletim/setup-vulkan-sdk@v1.2.1
-        with:
-          vulkan-query-version: 1.3.250.1
-          vulkan-components: Vulkan-Headers, Vulkan-Loader, glslc
-          vulkan-use-cache: true
+            libegl1-mesa-dev libgl1-mesa-dev libudev-dev libasound2-dev libpulse-dev libdbus-1-dev libdecor-0-dev \
+            libvulkan-dev glslc
       - name: Build AppImage and tar.gz
         run: source/packaging/make-linux-release.sh "${GITHUB_REF_NAME:-dev}"
       - uses: actions/upload-artifact@v4
