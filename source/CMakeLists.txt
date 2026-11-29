@@ -54,16 +54,22 @@ if (STJARNA_STATIC)
     )
     FetchContent_MakeAvailable(SDL3)
     set(SDL_LIBRARY SDL3::SDL3-static)
-    find_program(GLSLC glslc HINTS "$ENV{VULKAN_SDK}/Bin" "$ENV{VULKAN_SDK}/bin" REQUIRED)
 elseif (WIN32)
     set(SDL3_ROOT "C:/SDL3/x86_64-w64-mingw32" CACHE PATH "Root directory of the SDL3 SDK (containing lib/)")
     find_library(SDL_LIBRARY NAMES SDL3 HINTS "${SDL3_ROOT}/lib" REQUIRED)
-    find_program(GLSLC glslc HINTS "$ENV{VULKAN_SDK}/Bin" "$ENV{VULKAN_SDK}/bin" REQUIRED)
 else()
     # On CachyOS/Arch, find natively using system targets
     find_package(SDL3 REQUIRED)
     set(SDL_LIBRARY SDL3::SDL3)
-    find_program(GLSLC glslc REQUIRED)
+endif()
+
+# Shader compiler: glslc (Vulkan SDK / shaderc) or, failing that, glslangValidator.
+find_program(GLSLC glslc HINTS "$ENV{VULKAN_SDK}/Bin" "$ENV{VULKAN_SDK}/bin")
+if (GLSLC)
+    set(SHADER_COMPILE ${GLSLC})
+else()
+    find_program(GLSLANG glslangValidator HINTS "$ENV{VULKAN_SDK}/Bin" "$ENV{VULKAN_SDK}/bin" REQUIRED)
+    set(SHADER_COMPILE ${GLSLANG} -V)
 endif()
 
 set(CMAKE_RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin/")
@@ -73,16 +79,16 @@ set(SHADER_OUT ${CMAKE_RUNTIME_OUTPUT_DIRECTORY}/shaders)
 add_custom_command(
         OUTPUT  ${SHADER_OUT}/circle.vert.spv ${SHADER_OUT}/circle.frag.spv
         COMMAND ${CMAKE_COMMAND} -E make_directory ${SHADER_OUT}
-        COMMAND ${GLSLC} ${SHADER_DIR}/circle.vert -o ${SHADER_OUT}/circle.vert.spv
-        COMMAND ${GLSLC} ${SHADER_DIR}/circle.frag -o ${SHADER_OUT}/circle.frag.spv
+        COMMAND ${SHADER_COMPILE} ${SHADER_DIR}/circle.vert -o ${SHADER_OUT}/circle.vert.spv
+        COMMAND ${SHADER_COMPILE} ${SHADER_DIR}/circle.frag -o ${SHADER_OUT}/circle.frag.spv
         DEPENDS ${SHADER_DIR}/circle.vert ${SHADER_DIR}/circle.frag
         VERBATIM
 )
 add_custom_command(
         OUTPUT  ${SHADER_OUT}/rect.vert.spv ${SHADER_OUT}/rect.frag.spv
         COMMAND ${CMAKE_COMMAND} -E make_directory ${SHADER_OUT}
-        COMMAND ${GLSLC} ${SHADER_DIR}/rect.vert -o ${SHADER_OUT}/rect.vert.spv
-        COMMAND ${GLSLC} ${SHADER_DIR}/rect.frag -o ${SHADER_OUT}/rect.frag.spv
+        COMMAND ${SHADER_COMPILE} ${SHADER_DIR}/rect.vert -o ${SHADER_OUT}/rect.vert.spv
+        COMMAND ${SHADER_COMPILE} ${SHADER_DIR}/rect.frag -o ${SHADER_OUT}/rect.frag.spv
         DEPENDS ${SHADER_DIR}/rect.vert ${SHADER_DIR}/rect.frag
         VERBATIM
 )
