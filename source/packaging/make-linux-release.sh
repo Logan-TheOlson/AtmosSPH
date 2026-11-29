@@ -2,7 +2,7 @@
 # Builds the self-contained Linux release: a single-file AppImage plus a plain tar.gz.
 #   ./packaging/make-linux-release.sh [version]          (run from the repo's source/ directory or anywhere)
 # Needs: cmake, ninja (or make), glslc, a C++20 compiler, SDL3's build dependencies, curl.
-# ffmpeg is bundled from a static build for video recording (set SKIP_FFMPEG=1 to leave it out).
+# ffmpeg is bundled from the BtbN static build for video recording (set SKIP_FFMPEG=1 to leave it out).
 set -euo pipefail
 VERSION="${1:-dev}"
 SRC="$(cd "$(dirname "$0")/.." && pwd)"
@@ -23,10 +23,10 @@ cp "$SRC/packaging/stjarna.png" "$APPDIR/"
 ln -s usr/bin/Stjarna "$APPDIR/AppRun"
 
 if [ -z "${SKIP_FFMPEG:-}" ]; then
-    curl -L --fail -o "$STAGE/ffmpeg.tar.xz" https://johnvansickle.com/ffmpeg/releases/ffmpeg-release-amd64-static.tar.xz
-    tar -xf "$STAGE/ffmpeg.tar.xz" -C "$STAGE" --wildcards '*/ffmpeg' '*/GPLv3.txt'
-    cp "$STAGE"/ffmpeg-*-static/ffmpeg "$APPDIR/usr/bin/ffmpeg"
-    cp "$STAGE"/ffmpeg-*-static/GPLv3.txt "$APPDIR/FFMPEG-LICENSE-GPLv3.txt"
+    curl -L --fail -o "$STAGE/ffmpeg.tar.xz" https://github.com/BtbN/FFmpeg-Builds/releases/download/latest/ffmpeg-master-latest-linux64-gpl.tar.xz
+    tar -xf "$STAGE/ffmpeg.tar.xz" -C "$STAGE"
+    cp "$STAGE"/ffmpeg-master-latest-linux64-gpl/bin/ffmpeg "$APPDIR/usr/bin/ffmpeg"
+    cp "$STAGE"/ffmpeg-master-latest-linux64-gpl/LICENSE.txt "$APPDIR/FFMPEG-LICENSE-GPL.txt"
 fi
 
 # AppImage: one file, double-click to run (mark it executable first).
@@ -40,7 +40,7 @@ ARCH=x86_64 "$STAGE/appimagetool" --appimage-extract-and-run "$APPDIR" "$OUT/Stj
 TAR="$STAGE/Stjarna-$VERSION-linux-x86_64"
 mkdir -p "$TAR"
 cp "$APPDIR/usr/bin/"* "$TAR/"
-[ -f "$APPDIR/FFMPEG-LICENSE-GPLv3.txt" ] && cp "$APPDIR/FFMPEG-LICENSE-GPLv3.txt" "$TAR/"
+[ -f "$APPDIR/FFMPEG-LICENSE-GPL.txt" ] && cp "$APPDIR/FFMPEG-LICENSE-GPL.txt" "$TAR/"
 tar -czf "$OUT/Stjarna-$VERSION-linux-x86_64.tar.gz" -C "$STAGE" "Stjarna-$VERSION-linux-x86_64"
 rm -rf "$STAGE"
 echo "Done: $OUT"
