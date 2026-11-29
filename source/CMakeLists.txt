@@ -124,12 +124,9 @@ embed_file(${imgui_SOURCE_DIR}/misc/fonts/Karla-Regular.ttf Embedded_font_karla)
 if (WIN32)
     set(CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS} -DVK_USE_PLATFORM_WIN32_KHR")
 elseif (UNIX AND NOT APPLE)
-    # Check if we want Wayland or fallback to X11 if using an X11 session
-    if ("$ENV{XDG_SESSION_TYPE}" STREQUAL "wayland")
-        set(CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS} -DVK_USE_PLATFORM_WAYLAND_KHR")
-    else()
-        set(CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS} -DVK_USE_PLATFORM_XLIB_KHR")
-    endif()
+    # SDL creates the Vulkan surface, so volk only needs *a* platform define. Always use Wayland's:
+    # the Xlib one makes volk declare `typedef unsigned long Window`, which clashes with our Window class.
+    set(CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS} -DVK_USE_PLATFORM_WAYLAND_KHR")
 endif()
 set(CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS} -DNOMINMAX")
 if (MSVC)
