@@ -125,7 +125,7 @@ if (WIN32)
     set(CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS} -DVK_USE_PLATFORM_WIN32_KHR")
 elseif (UNIX AND NOT APPLE)
     # Check if we want Wayland or fallback to X11 if using an X11 session
-    if ($ENV{XDG_SESSION_TYPE} STREQUAL "wayland")
+    if ("$ENV{XDG_SESSION_TYPE}" STREQUAL "wayland")
         set(CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS} -DVK_USE_PLATFORM_WAYLAND_KHR")
     else()
         set(CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS} -DVK_USE_PLATFORM_XLIB_KHR")
