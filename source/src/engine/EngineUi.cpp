@@ -1057,9 +1057,13 @@ static void DrawRunSection() {
     Widgets::Caption("SIMULATION");
     BeginCard("##runCard");
     char buf[48];
+    // The panel widens (grow-only, so it doesn't jitter) to fit the longest of these rows.
+    static float runMinWidth = 0.f;
     std::snprintf(buf, sizeof(buf), "%.2f s", simTime);
+    runMinWidth = std::max(runMinWidth, Widgets::StatRowWidth("Simulated time", buf));
     Widgets::Stat("Simulated time", buf);
     std::snprintf(buf, sizeof(buf), "%d", static_cast<int>(objects.size()));
+    runMinWidth = std::max(runMinWidth, Widgets::StatRowWidth("Particles", buf));
     Widgets::Stat("Particles", buf);
     const float speed = simSpeed.load();
     if (paused) {
@@ -1069,6 +1073,7 @@ static void DrawRunSection() {
         const ImVec4 speedColor = speed < 0.97f ? Theme::Coral : Theme::Mint;
         Widgets::Stat("Sim speed", buf, &speedColor);
     }
+    Workspace::SetLeftMinContentWidth(runMinWidth);
     ImGui::TextDisabled("Space: pause  |  Right: step  |  Left: step x10");
     if (simFaulted) {
         ImGui::Spacing();
@@ -1167,6 +1172,7 @@ void DrawRenderingPanel() {
 }
 
 void DrawLeftPanel() {
+    if (appState != AppState::Running || nav == Nav::Color) Workspace::SetLeftMinContentWidth(0.f);
     if (Workspace::BeginPanel(Workspace::Side::Left, "##LeftPanel")) {
         switch (appState) {
             case AppState::Menu:      DrawSetupPanel(); break;

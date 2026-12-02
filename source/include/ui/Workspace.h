@@ -15,6 +15,9 @@ namespace Workspace {
     // Whether a side panel is expanded. Collapsing one gives the sim view its space.
     bool IsOpen(Side side);
     void SetOpen(Side side, bool open);
+    // Minimum left-panel content width (px) requested by the panel's own widgets; 0 = none.
+    // Applied on the next frame.
+    void SetLeftMinContentWidth(float w);
 
     // The free central area for the current panel state. Valid any time during a frame.
     Frame ComputeFrame();

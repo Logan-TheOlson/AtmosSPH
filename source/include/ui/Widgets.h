@@ -27,6 +27,7 @@ namespace Widgets {
     void HelpMarker(const char* help);
     // Left label, right-aligned value (stats, readouts).
     void Stat(const char* label, const char* value, const ImVec4* valueColor = nullptr);
+    float StatRowWidth(const char* label, const char* value); // width a Stat row needs to avoid wrapping
 
     // ---- Buttons ---------------------------------------------------------------------------------
     // Gradient-filled button. size.x == 0 fits the label, < 0 fills the remaining width.

@@ -173,12 +173,19 @@ void SectionTitle(const char* title, const char* help) {
 }
 
 void Stat(const char* label, const char* value, const ImVec4* valueColor) {
+    // Never wrap: a row that doesn't fit would flip between one and two lines as the value changes.
+    ImGui::PushTextWrapPos(-1.f);
     ImGui::TextUnformatted(label);
     ImGui::SameLine();
     const float valueW = ImGui::CalcTextSize(value).x;
     ImGui::SetCursorPosX(ImGui::GetCursorPosX() + std::max(ImGui::GetContentRegionAvail().x - valueW, 0.f));
     if (valueColor) ImGui::TextColored(*valueColor, "%s", value);
     else            ImGui::TextUnformatted(value);
+    ImGui::PopTextWrapPos();
+}
+
+float StatRowWidth(const char* label, const char* value) {
+    return ImGui::CalcTextSize(label).x + ImGui::CalcTextSize(value).x + ImGui::GetFontSize() * 1.5f;
 }
 
 // ---- Buttons -----------------------------------------------------------------------------------

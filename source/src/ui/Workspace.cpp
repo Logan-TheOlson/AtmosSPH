@@ -7,6 +7,7 @@ namespace {
     bool rightOpen = true;
     bool panelDrawn = false; // BeginPanel returned true, so EndPanel must call End()
     bool hudDrawn   = false;
+    float leftMinContent = 0.f;
 
     // Everything scales with the font size so the layout follows the UI scale.
     float Unit()   { return ImGui::GetFontSize(); }
@@ -16,14 +17,20 @@ namespace {
 
     float PanelWidth(Workspace::Side side) {
         const ImGuiViewport* vp = ImGui::GetMainViewport();
-        const float want = Unit() * (side == Workspace::Side::Left ? 17.f : 16.f);
-        return std::min(want, std::max(vp->WorkSize.x * 0.30f, Unit() * 12.f));
+        float want = Unit() * (side == Workspace::Side::Left ? 17.f : 16.f);
+        if (side == Workspace::Side::Left && leftMinContent > 0.f) {
+            // window padding + card padding/border on both sides
+            const float chrome = Unit() * 1.6f + ImGui::GetStyle().WindowPadding.x * 2.f + 4.f;
+            want = std::max(want, leftMinContent + chrome);
+        }
+        return std::min(want, std::max(vp->WorkSize.x * 0.45f, Unit() * 12.f));
     }
 
     float PanelTop() { return ImGui::GetMainViewport()->WorkPos.y + Margin() + BarHeight() + Gap(); }
 }
 
 bool Workspace::IsOpen(Side side) { return side == Side::Left ? leftOpen : rightOpen; }
+void Workspace::SetLeftMinContentWidth(float w) { leftMinContent = w; }
 void Workspace::SetOpen(Side side, bool open) { (side == Side::Left ? leftOpen : rightOpen) = open; }
 
 Workspace::Frame Workspace::ComputeFrame() {
